@@ -12,7 +12,7 @@
 
 | # | 检查项 | 结论 | 证据 |
 | --- | --- | --- | --- |
-| 1.1 | `AGENTS.md` 存在且 ≤ 150 行 | 通过 | 147 行；含 10 条铁律与读取顺序 |
+| 1.1 | `AGENTS.md` 存在且 ≤ 150 行 | 通过 | 91 行；含 10 条铁律与读取顺序 |
 | 1.2 | `constitution.md` 第 1–4、8–10 章已填写 | 通过 | §1–§11 已按示例项目填写 |
 | 1.3 | `knowledge/` 含概览与架构 | 通过 | `project-overview.md`、`architecture.md` |
 | 1.4 | `specs/index.md` 与 `specs/baseline/` 存在 | 通过 | 初始化产物 |
@@ -43,7 +43,7 @@
 
 ## 初始化报告
 
-见项目根 `init-report.md`（由 `init-project.ps1` 生成，记录 43 个条目与 `.ai-standard.json`）。
+见项目根 `init-report.md`（由 `init-project.ps1` 生成，记录 43 个复制条目 + `.ai-standard.json`，共 44 个创建项）。
 
 ## 结论
 
