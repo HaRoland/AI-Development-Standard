@@ -4,6 +4,7 @@
 > 状态：**计划阶段（r2，2026-12-13）**。本文件只记录已执行的命令与结果；未执行项一律写 `未执行`。
 > r2 更新：追踪矩阵扩展至全部 FR(37)/NFR(6)/EDGE(15)，任务编号对齐 31 任务拆分，新增 `VER-STD-067`。
 > r3 更新（2026-12-13）：新增 `VER-STD-068`（标记删除→INVALID）、`VER-STD-069`（A5 三项绑定）、`VER-STD-070`（-VerifyTask 执行约束）；EDGE 15→17；全部仍为 `未执行`。
+> r4 更新（2026-12-13）：展开 `025..029` 区间为 5 条独立记录；新增 `VER-STD-071`–`079`（manifest 负向、simulated 默认拒绝、fence 忽略、组合哈希、路径安全、A5 变更核验）；确立编号政策（见 §2.1）；矩阵区间引用全部展开为显式编号；**全部仍为 `未执行`**。
 
 ---
 
@@ -40,12 +41,16 @@
 | `VER-STD-017` | FR-STD-041 | 行为 | `-VerifyTask` 非关键任务成功 → 状态 Verified | 通过 | 未执行 | 未执行 |
 | `VER-STD-018` | FR-STD-041 | 行为 | `-VerifyTask` 关键任务拒绝自动授予 | 拒绝 | 未执行 | 未执行 |
 | `VER-STD-019` | FR-STD-042..043 | 行为 | 中断恢复 + 已完成任务不重做 | 跳过并报告 | 未执行 | 未执行 |
-| `VER-STD-020` | FR-STD-021 | 行为 | standard+Pi 初始化 → 引用全解析 | 退出 0 | 未执行 | 未执行 |
+| `VER-STD-020` | FR-STD-020,021, AC-STD-020,024 | 行为 | standard+Pi 初始化 → 引用全解析；PATH-MAP 与实际产物逐条一致 | 退出 0 | 未执行 | 未执行 |
 | `VER-STD-021` | FR-STD-021 | 行为 | 6 组合初始化 + `validate-project` | 全绿 | 未执行 | 未执行 |
 | `VER-STD-022` | FR-STD-023 | 单元 | `.ai-standard.json` 含 commit/hashes | 含 | 未执行 | 未执行 |
 | `VER-STD-023` | FR-STD-024 | 行为 | 移动目录 + 断网校验 | 通过 | 未执行 | 未执行 |
 | `VER-STD-024` | FR-STD-022 | 行为 | minimal AGENTS 每个引用都存在 | 通过 | 未执行 | 未执行 |
-| `VER-STD-025..029` | FR-STD-021..024 | 行为 | 三档细节 + Pi 开关差异报告 | 通过 | 未执行 | 未执行 |
+| `VER-STD-025` | FR-STD-021,022 | 行为 | minimal（无 Pi）初始化 + `validate-project` 退出 0 | 通过 | 未执行 | 未执行 |
+| `VER-STD-026` | FR-STD-021 | 行为 | standard（无 Pi）：`.pi/` 不存在、10 个 Prompt 不复制 | 通过 | 未执行 | 未执行 |
+| `VER-STD-027` | FR-STD-021 | 行为 | full（无 Pi）：workflows/profiles/integrations 齐全 | 通过 | 未执行 | 未执行 |
+| `VER-STD-028` | FR-STD-021 | 行为 | `-WithPiAdapter`：`.pi/prompts` 10 个 + skill 存在 | 通过 | 未执行 | 未执行 |
+| `VER-STD-029` | FR-STD-022 | 行为 | prompt-manifest 裁剪：minimal 仅 2 Prompt；缺依赖跳过并标 N/A | 通过 | 未执行 | 未执行 |
 | `VER-STD-030` | FR-STD-061 | 兼容 | v1.0 快照 `-AllowLegacy` 只报告 | 通过 | 未执行 | 未执行 |
 | `VER-STD-031` | FR-STD-061 | 兼容 | `validate-project` 对旧项目不写文件 | 无写入 | 未执行 | 未执行 |
 | `VER-STD-040` | FR-STD-061 | 负向 | 需求 ID 重复 | 捕获 | 未执行 | 未执行 |
@@ -78,6 +83,25 @@
 | `VER-STD-068` | FR-STD-002, EDGE-STD-016 | 负向 | 记录 `hash_mode=scope`，删除/清空标记 → 判 `INVALID`；`hash_mode=file` 仍走整文件比对 | INVALID 不回退 | 未执行 | 未执行 |
 | `VER-STD-069` | FR-STD-011, AC-STD-012 | 行为 | A5 记录 + release-manifest：记录 Commit / 清单 Commit / 重算交付哈希 / git HEAD 四者一致；篡改任一 → INVALID | 一致才通过 | 未执行 | 未执行 |
 | `VER-STD-070` | FR-STD-042, AC-STD-045, EDGE-STD-017 | 负向 | 非白名单命令拒绝(2)；超时杀进程(3, timeout)；输出超限截断(truncated)；证据仍含全量哈希 | 三路径正确 | 未执行 | 未执行 |
+| `VER-STD-071` | FR-STD-011, AC-STD-012, EDGE-STD-019 | 负向 | release-manifest 交付路径越界（`..`/盘符/绝对）→ INVALID | 拒绝 | 未执行 | 未执行 |
+| `VER-STD-072` | FR-STD-011, AC-STD-012, EDGE-STD-019 | 负向 | manifest `version` 与仓库 `VERSION` 不一致 → INVALID | 拒绝 | 未执行 | 未执行 |
+| `VER-STD-073` | FR-STD-011, AC-STD-012, EDGE-STD-019 | 负向 | manifest 重复交付路径 → INVALID | 拒绝 | 未执行 | 未执行 |
+| `VER-STD-074` | FR-STD-011, AC-STD-012, EDGE-STD-019 | 负向 | manifest 交付文件缺失 → INVALID | 拒绝 | 未执行 | 未执行 |
+| `VER-STD-075` | FR-STD-001,004 | 负向 | simulated=true 默认判 SIMULATED（退出 1）；仅 `-AllowSimulated` 演练放行 | 默认拒绝 | 未执行 | 未执行 |
+| `VER-STD-076` | FR-STD-002 | 单元 | fenced code block 内示例标记被忽略，不参与 scope 配对 | 忽略正确 | 未执行 | 未执行 |
+| `VER-STD-077` | FR-STD-002 | 单元 | 多 target 组合哈希：同集合同序稳定；换路径/换文件 → 哈希变 | 路径绑定 | 未执行 | 未执行 |
+| `VER-STD-078` | FR-STD-002, EDGE-STD-018 | 负向 | target 路径 `..`/盘符/UNC/绝对/符号链接越界 → INVALID | 拒绝 | 未执行 | 未执行 |
+| `VER-STD-079` | FR-STD-011, AC-STD-012 | 负向 | manifest.changes[] 中某变更缺 A4 或未归档 → A5 INVALID | 拒绝 | 未执行 | 未执行 |
+
+### 2.1 编号政策（r4 §六.3/§六.4）
+
+- **实际存在的 VER 编号集合（共 70 个，唯一事实来源为上表行）**：
+  `001`–`031`、`040`–`048`、`050`–`079`。
+- **保留未用编号（不复用、不重排）**：`032`–`039`、`049`。
+- 任何文档 **MUST NOT** 用连续区间简写代替实际集合（如把 001 至 070 写成区间），**MUST NOT** 引用集合外编号；
+  引用多个 VER 时逐个列出（如 `VER-STD-040,041,042`）。
+- 新增验证只追加下一个可用编号（先查保留区，`032–039` 与 `049` 永不启用）。
+- 上表现有 70 行、70 个唯一编号（r4 由 57 行展开：拆分 `025..029` 为 5 行 + 新增 `071`–`079` 共 9 行）。
 
 ## 3. 命令与原始输出（执行时粘贴）
 
@@ -92,23 +116,25 @@
 | V1.0.0 已有能力回归 | 未执行（计划：`validate-standard.ps1` 全绿即为回归） |
 | 示例工程回归 | 未执行（计划：25+ 用例 + 新增边界用例） |
 
-## 5. 追踪矩阵（r3：FR 37 / NFR 6 / EDGE 17 / VER 57 全覆盖；无孤儿）
+<!-- approval-scope:begin stage=A4 -->
+
+## 5. 追踪矩阵（r4：FR 37 / NFR 6 / EDGE 19 / VER 70 全覆盖；无孤儿）
 
 ### 5.1 FR → 设计 → 任务 → 验证
 
 | 需求 | 设计章节 | 任务 | 验证用例 | 状态 |
 | --- | --- | --- | --- | --- |
-| FR-STD-001 | §2.1 | T001 | VER-STD-001 | Pending |
-| FR-STD-002 | §2.2,§2.3,§2.5 | T002,T015 | VER-STD-002,004,066,068 | Pending |
+| FR-STD-001 | §2.1 | T001 | VER-STD-001,007,075 | Pending |
+| FR-STD-002 | §2.2,§2.3,§2.5 | T002,T015 | VER-STD-002,004,066,068,076,077,078 | Pending |
 | FR-STD-003 | §2.2 | T002,T014 | VER-STD-003 | Pending |
-| FR-STD-004 | §2.4 | T003 | VER-STD-005,006,007 | Pending |
+| FR-STD-004 | §2.4 | T003 | VER-STD-005,006,075 | Pending |
 | FR-STD-005 | §2.4 | T003,T004 | VER-STD-008 | Pending |
 | FR-STD-010 | §3.1,§3.2 | T005,T006,T007,T008,T009,T010 | VER-STD-009 | Pending |
-| FR-STD-011 | §3.1,§3.3 | T005,T006,T007,T028 | VER-STD-010,069 | Pending |
-| FR-STD-012 | §3.2,§3.3 | T006,T007,T008,T010 | VER-STD-010 | Pending |
-| FR-STD-020 | §4.1 | T011 | VER-STD-020 | Pending |
-| FR-STD-021 | §4.1,§4.5 | T011,T012,T027 | VER-STD-021,024,025 | Pending |
-| FR-STD-022 | §4.5 | T012 | VER-STD-024 | Pending |
+| FR-STD-011 | §2.1,§3.1,§3.3 | T005,T006,T007,T028 | VER-STD-010,069,071,072,073,074,079 | Pending |
+| FR-STD-012 | §3.2,§3.3 | T006,T007,T008,T010 | VER-STD-009,010 | Pending |
+| FR-STD-020 | §4.1 | T011 | VER-STD-020,024 | Pending |
+| FR-STD-021 | §4.1,§4.5 | T011,T012,T027 | VER-STD-020,021,025,026,027,028 | Pending |
+| FR-STD-022 | §4.5 | T012,T027 | VER-STD-021,024,025,029 | Pending |
 | FR-STD-023 | §4.3 | T011,T021 | VER-STD-022 | Pending |
 | FR-STD-024 | §4.4 | T027 | VER-STD-023 | Pending |
 | FR-STD-030 | §5.1 | T013 | VER-STD-011 | Pending |
@@ -124,7 +150,7 @@
 | FR-STD-052 | §7.4 | T026 | VER-STD-062 | Pending |
 | FR-STD-053 | §7.4 | T026 | VER-STD-062 | Pending |
 | FR-STD-060 | §8.1 | T015,T016,T017,T019 | VER-STD-048,066 | Pending |
-| FR-STD-061 | §8.2 | T016,T017 | VER-STD-040..047 | Pending |
+| FR-STD-061 | §8.2 | T016,T017 | VER-STD-030,031,040,041,042,043,044,045,046,047 | Pending |
 | FR-STD-062 | §8.2 | T019 | VER-STD-047 | Pending |
 | FR-STD-063 | §8.3 | T020 | VER-STD-063 | Pending |
 | FR-STD-064 | §8.3,§14 | T020 | VER-STD-067 | Pending |
@@ -168,12 +194,16 @@
 | EDGE-STD-015（nx=3 最小网格） | §7.2 | T025 | VER-STD-061 | Pending |
 | EDGE-STD-016（scope 记录但标记被删） | §2.2 | T002,T003 | VER-STD-068 | Pending |
 | EDGE-STD-017（-VerifyTask 非白名单/超时/超限） | §6.3 | T018 | VER-STD-070 | Pending |
+| EDGE-STD-018（target 路径越界/符号链接） | §2.2 | T002,T003 | VER-STD-078 | Pending |
+| EDGE-STD-019（manifest 路径/版本/重复/缺失） | §2.1 | T003 | VER-STD-071,072,073,074 | Pending |
 
 ### 5.4 反向检查（无孤儿）
 
 - 孤儿任务：0（31 任务全部挂 FR/NFR；T029→FR-080、T030→NFR-004、T031→FR-081/090）。
-- 孤儿验证：0（VER-STD-001..070 全部映射到需求或 NFR/EDGE；r3 新增 068/069/070）。
+- 孤儿验证：0。实际集合 = `001`–`031`、`040`–`048`、`050`–`079`（70 个，逐个见 §2）；每个 VER 至少关联一项 FR/NFR/EDGE（§5.1–§5.3）。
 - 无断链：每个 `Pending` 行的四列均非空。
+
+<!-- approval-scope:end stage=A4 -->
 
 ## 6. 未覆盖项与已知限制（计划期预登记）
 
@@ -183,6 +213,10 @@
 | 审批身份真实性 | 无签名机制 | 哈希≠身份 | 文档声明（FR-STD-005） |
 | 关键任务自动 Verified | 故意不提供 | 需人工 | 设计 §6.1 |
 
+<!-- approval-scope:begin stage=A4 -->
+
 ## 7. 结论
 
 **计划阶段，无验证结论。** A4 只能基于 §3 的真实执行输出签署。
+
+<!-- approval-scope:end stage=A4 -->

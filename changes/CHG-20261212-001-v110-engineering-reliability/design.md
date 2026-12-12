@@ -5,6 +5,8 @@
 
 ---
 
+<!-- approval-scope:begin stage=A2 -->
+
 ## 1. 设计目标与约束
 
 | 项 | 内容 |
@@ -60,12 +62,37 @@
 | `content_version` | 是 | 人工可读版本标识（如 `req-2026-12-13-r1`） |
 | `content_sha256` | 是 | 哈希范围规范化后 SHA-256；64 位小写 hex |
 | `hash_mode` | 是 | `"scope"`（批准时文件含 approval-scope 标记）或 `"file"`（批准时即整文件模式）。**批准后不得改写**；改写视为篡改 → `INVALID` |
-| `depends_on` | 是 | 依赖阶段数组（见 §2.3） |
-| `simulated` | 是 | `true` = 示例/演练；**不得满足任何真实门禁**（S-004 已决），脚本输出警示，`-FailOnSimulated` 可令其失败 |
+| `depends_on` | 是 | **审批阶段依赖**（审批对审批）：依赖阶段字符串数组（见 §2.3/§3.3），由 `check-approval.ps1` 做传播 |
+| `gates_required` | 是（A4/A5 必填，其余 `[]`） | **门禁证据依赖**（审批对门禁，与 `depends_on` 是两种不同数据结构）：如 A4=`["G2","G3","G4"]`、A5=`["G5"]`；校验时按命名约定查 `quality/reports/G<n>-*.md` 且须含"通过"结论 |
+| `simulated` | 是 | `true` = 示例/演练；**默认拒绝**——`check-approval.ps1` 判为 `SIMULATED`（视同未批准，退出码 1）；只有显式 `-AllowSimulated`（演练模式）才接受，**真实门禁（G1/G4/G5）与审批流程禁止使用该开关** |
 | `notes` | 否 | `simulated=true` 时必填 |
 | `commit_sha` | A5 必填，其余阶段 `null` | A5 **必须绑定最终代码 Commit SHA**（40 位小写 hex）；非 A5 阶段出现非空值 → 结构错误 |
 
 **A5 交付绑定（r3 新增，任务书 §三.2）**：A5 记录除 `commit_sha` 外，`target` **必须**包含发布清单 `quality/reports/release-manifest-<version>.json`，清单内含：版本号、Commit SHA、交付物路径与每个交付文件的 SHA-256。`content_sha256` 对清单计算。`check-approval.ps1` 对 A5 额外执行三项核对：①清单 Commit == 记录 `commit_sha`；②按清单重算交付文件哈希并比对；③git 可用时 `commit_sha` == `git rev-parse HEAD`。任一不符 → A5 `INVALID`。
+
+#### release-manifest Schema（`release-manifest/v1`，r4 §五.3）
+
+```json
+{
+  "schema": "release-manifest/v1",
+  "version": "1.1.0",
+  "commit_sha": "40 位小写 hex",
+  "created_at": "ISO 8601 含时区",
+  "changes": [
+    { "change_id": "CHG-...", "archived_path": "changes/archive/YYYY-MM-DD-<slug>/" }
+  ],
+  "deliverables": [
+    { "path": "相对仓库根、正斜杠路径", "sha256": "64 位小写 hex", "bytes": 12345 }
+  ]
+}
+```
+
+清单规则（r4 §五）：
+
+1. **交付文件哈希 = 原始字节 SHA-256**（不做 BOM/换行规范化）——与审批内容哈希（§2.5 规范化后）**故意不同**：前者管交付物字节一致性，后者管批准内容语义一致性。
+2. `path` 必须相对、正斜杠、无 `..`、无盘符/UNC；解析（含跟随符号链接）后仍在仓库根内；重复 path → `INVALID`；文件缺失 → `INVALID`；`version` 与仓库 `VERSION` 不一致 → `INVALID`（负向测试 `VER-STD-071,072,073,074`）。
+3. `changes[]` 每项必须：归档目录存在、其内 `approvals.json` 存在、A4 记录 **VALID 且 `simulated=false`**；任一不满足 → A5 `INVALID`（`VER-STD-079`）。
+4. 演练模式边界：`simulated=true` 记录只能在示例/培训中配合 `-AllowSimulated` 使用；发布清单生成与 G5/A5 自动化路径**不接受** simulated 记录（`VER-STD-075`）。
 
 **Schema 版本策略（Q-001 决定）**：
 
@@ -85,9 +112,42 @@
 ```
 
 - 无标记时的处理**取决于记录的 `hash_mode`**（r3 修订，Q-002 修正）：
-  - 记录为 `hash_mode="file"`（v1.0 兼容或明确选择整文件）→ 对 `target` 整文件哈希比对，输出 `legacy` 提示；
+  - 记录为 `hash_mode="file"` → 对 `target` 整文件哈希比对；若属 §2.2 阶段规则的 file 阶段（A0/A5）输出信息行 `file-mode (by design)`；若属 v1.0 迁移记录（旧记录无 `hash_mode` 字段）输出 `legacy` 提示并给迁移指引；
   - 记录为 `hash_mode="scope"` 而当前文件**无任何标记或标记被破坏** → **`INVALID`，绝不降级为 legacy**（任务书 §三.1：删除/破坏标记即篡改）。
 - **多区域**：同一阶段允许多对标记（如 `tasks.md` 的 §2 与 §4）；哈希对象为按出现顺序拼接的区域内容（每区域规范化后，以单个 `\n` 连接）。
+
+**阶段 `hash_mode` 使用规则（r4 §一.4，确定性，不依赖调用方选择）**：
+
+| 阶段 | hash_mode | 理由 |
+| --- | --- | --- |
+| A0 立项 | `file` | 宪法/概览为整份文档批准，不设标记区 |
+| A1 需求 | `scope` | `requirements.md` 与 Delta Spec 内含 `approval-scope:stage=A1` 标记 |
+| A2 设计 | `scope` | `design.md` 设计区与 ADR 草稿内含 `stage=A2` 标记 |
+| A3 任务 | `scope` | `tasks.md` §2/§4 定义区标记 |
+| A4 变更验收 | `scope` | `verification.md` 结论区与追踪矩阵标记 |
+| A5 版本发布 | `file` | `release-manifest` 为机器生成 JSON，无标记；整文件哈希 |
+
+规则：同一记录的全部 `target` **必须同属一种 hash_mode**（混用 → 结构错误）；记录的 `hash_mode` 与阶段规则不符 → `INVALID`。
+
+**Fenced code block 规则（r4 §一.5）**：scope 解析**忽略 Markdown fenced code block（``` 或 ~~~ 围栏）内的内容**——文档中的标记示例（如本文件 §2.2 的示例）不构成 scope；围栏内 begin/end 不参与配对计数；跨围栏的标记视为结构错误（`INVALID`）。
+
+**多 target 确定性组合算法（r4 §一.6）**：
+
+```text
+1) 对每个 target：按该记录 hash_mode 计算单文件哈希 H_i
+   （scope：规范化后的标记区域拼接；file：规范化后的整文件）
+2) target 按规范化相对路径排序（正斜杠、ordinal 升序，同序则字节序）
+3) 流 = 对每个 target 依次追加： UTF8(path_i) + 0x0A + UTF8(hex(H_i)) + 0x0A
+4) content_sha256 = SHA256(流)（小写 hex）
+```
+路径入流 → 换路径/换文件名必变；逐文件哈希入流 → 文件边界无歧义（`VER-STD-077`）。
+
+**target 路径安全（r4 §一.7，违反 → `INVALID`）**：
+
+1. 相对路径、正斜杠；禁止 `..`、盘符、UNC、空段、前导 `/`；
+2. 解析后（含跟随符号链接）必须落在记录所属根内（变更记录→变更目录；A0/A5→项目根）；
+3. 路径上任一重解析点（Symlink/Junction）指向根外 → `INVALID`；目标必须是常规文件（目录 → `INVALID`）；
+4. 越界/符号链接负向测试：`VER-STD-078`。
 
 **标记缺陷判定表（Q-002 决定：重复/格式错误 → `INVALID`，不回退）**：
 
@@ -116,14 +176,16 @@ A0 ──► A1 ──► A2 ──► A3 ──► G1 ──► 实现/G2 ─�
          └──────┴──────┴── 任一失效 → 下游全部标记 stale
 ```
 
-`depends_on` 取值：`A1:[]`、`A2:[A1]`、`A3:[A1,A2]`、`A4:[A1,A2,A3]`、`A5:[G5]`（G5 不是审批阶段，脚本把 `G5` 视为"前置门禁已通过"的引用，校验时查 `verification` 结论）。
+`depends_on` 取值（与 §3.3 表**同一定义，已统一**）：`A1:[A0]`、`A2:[A1]`、`A3:[A1,A2]`、`A4:[A1,A2,A3]`、`A5:[]`（A5 不依赖审批阶段；其门禁依赖走 `gates_required:["G5"]`，所含变更的 A4 校验走 §2.1 清单规则 `changes[]`）。
+
+> 本变更包（标准仓库自身）无项目 A0：其 A1 记录 `depends_on=[]` 并在 `notes` 注明"无 A0（标准仓库变更）"；项目变更一律 `A1:[A0]`。**审批阶段依赖存 `depends_on`，门禁证据依赖存 `gates_required`，两者是不同字段、不同校验逻辑（§3.3）。**
 
 **失效传播**：若 `A1` 哈希不匹配，则 `A2/A3/A4` 一律 `stale`；`A5` 若 `depends_on` 含 `A4` 且任一变更 A4 失效 → `stale`。脚本对每个阶段输出四态：`VALID / STALE / MISSING / INVALID`。
 
 ### 2.4 `check-approval.ps1` 设计
 
 ```text
-check-approval.ps1 -ChangeDir <path> [-Json] [-FailOnSimulated]
+check-approval.ps1 -ChangeDir <path> [-Json] [-AllowSimulated]
   1) 读 approvals.json（不存在 → MISSING，退出码 2）
   2) 结构校验：schema、枚举、日期（含时区）、hash_mode、hex、approver 禁用词、
      simulated 时 notes 必填、A5 的 commit_sha（40 位 hex，其余阶段必须为 null）
@@ -208,10 +270,25 @@ check-approval.ps1 -ChangeDir <path> [-Json] [-FailOnSimulated]
 | --- | --- | --- | --- | --- |
 | A0 立项 | `constitution.md` + `knowledge/project-overview.md` | `[]` | 项目负责人 | G0 |
 | A1 需求 | `requirements.md` 需求区 + Delta Spec | `[A0]` | 项目负责人（ChatGPT 论证入 notes） | — |
-| A2 设计 | `design.md` 设计区 + `data-model.md` + ADR | `[A1]` | 项目负责人 + ChatGPT | — |
+| A2 设计 | `design.md` 设计区 + **本包 `adr/` 下 ADR 草稿（A2 签署前完成）** | `[A1]` | 项目负责人 + ChatGPT | — |
 | A3 任务 | `tasks.md` 定义区（含关键任务表） | `[A1, A2]` | 项目负责人 | — |
 | A4 变更验收 | `verification.md` 结论区 + 追踪矩阵 | `[A1, A2, A3]` | 项目负责人 | G2/G3/G4 全绿 |
-| A5 版本发布 | 发布清单 `release-manifest-<version>.json`（版本 + Commit SHA + 交付文件哈希） | `[G5]`（引用非审批阶段）+ `commit_sha` 必填 | 项目负责人 | G5 通过且所含变更均已 A4+归档；三项绑定核对通过 |
+| A5 版本发布 | 发布清单 `release-manifest-<version>.json`（版本 + Commit SHA + 交付文件哈希） | `[]`（门禁依赖走 `gates_required:["G5"]`）+ `commit_sha` 必填 | 项目负责人 | G5 通过；`changes[]` 中每项变更 A4 VALID 且已归档；三项绑定核对通过 |
+
+**A2 审批对象修正（r4 §四.2/§四.3）**：
+
+1. **本次变更无独立数据模型文件**：审批 schema 定义在 `design.md §2.1`，A2 目标**不含** `data-model.md`（若后续变更引入独立数据模型，再加入其 target）。
+2. **ADR 先行**：`ADR-0003/0004/0005` 草稿作为 **A2 的设计交付物**，存于本变更包 `adr/` 目录，在 A2 签署前完成并随 `design.md` 一并审查；实施任务 T029 只负责把已批准草稿**迁入** `decisions/` 并置 `Accepted`——不得出现"A2 批准后再补 ADR 又反过来作为 A2 对象"的循环。
+3. A1 目标 = `requirements.md`（A1 scope 标记区）+ `specs/standard/spec.md`（A1 scope 标记区）；A4 目标 = `verification.md` 的 A4 标记区（结论 + 追踪矩阵）；A5 目标 = 发布清单（file 模式）。各阶段标记与 hash_mode 见 §2.2 规则表。
+
+**审批依赖 vs 门禁依赖（r4 §四.5，两种数据结构）**：
+
+| 结构 | 字段 | 关系 | 校验逻辑 |
+| --- | --- | --- | --- |
+| 审批阶段依赖 | `depends_on: string[]`（如 `["A1","A2"]`） | 审批→审批 DAG | 哈希/结构失效后按 DAG 向下传播 `STALE` |
+| 门禁证据依赖 | `gates_required: string[]`（如 `["G3","G4"]`） | 审批→门禁证据 | 只查对应 `quality/reports/G<n>-*.md` 是否存在且结论为通过；门禁报告失效**不**自动传播 `STALE`，而是使该审批判定为未满足前置（`MISSING`） |
+
+二者不得混用：`depends_on` 里不得写门禁 ID，`gates_required` 里不得写审批阶段。
 
 #### 失效传播规则（`check-approval.ps1` 实现）
 
@@ -407,13 +484,19 @@ validate-change.ps1 -ChangeDir <dir> -VerifyTask T013 -TestCommand "<该任务�
 2. **真实执行**：必须实际运行命令（禁止只写记录）；捕获退出码、耗时、stdout/stderr 末 20 行、完整输出的 SHA-256、主机名、时间（ISO 8601 含时区）。
 3. **证据留存**：写入 `tasks.md` §5 日志的 `VERIFY EVIDENCE` 块；§3 状态行记 `verified_by=gate:verify-task`、`verified_at`、证据引用。
 4. **失败不降级**：退出码非 0 → 保持 `Done`，报告失败证据（退出码 3），**禁止**通过改断言/跳过用例使其通过。
-5. **安全执行方式（r3 新增，任务书 §三.3）**：
-   - 用 `System.Diagnostics.Process`（或 `Start-Process`）**直接启动进程**，参数以参数数组传递；
+5. **安全执行方式（r3 §三.3 + r4 §三.5 跨版本实现契约）**：
+   - **统一入口**：`System.Diagnostics.ProcessStartInfo`，`UseShellExecute=$false`，`RedirectStandardOutput/Error=$true`；
    - **禁止** `Invoke-Expression`/`iex`、`cmd /c` 字符串拼接、`& $cmdString` 等任何 shell 二次解析/表达式求值路径；
-   - 禁止在命令后追加重定向、`&&`、`|` 等组合（白名单精确匹配已阻断，双重保险）。
-6. **白名单精确匹配**：`-TestCommand` 与任务定义区"测试方法"经 N1–N2 规范化后**字符串完全相等**才执行；任何拼接、追加、替换 → 拒绝（退出码 2）。**从机制上禁止用未约束的动态命令绕过 A3。**
-7. **超时**：`-TimeoutSec` 默认 600，范围 (0, 3600]；超时强杀整个进程树 → 判失败（退出码 3，证据标记 `timeout`）。
-8. **输出处理**：stdout/stderr 分别捕获，单流上限 1 MB（超出截断并标 `truncated`）；证据只保存末 20 行 + 全量输出的 SHA-256；工作目录固定为项目根（解析后必须仍在根内，否则拒绝）；不修改继承的环境变量，不读取 `.env`。
+   - 禁止在命令后追加重定向、`&&`、`|` 等组合（白名单精确匹配已阻断，双重保险）；
+   - **跨版本参数传递契约**：命令串先按固定分词器拆为 argv（引号规则写死，两版本同一实现）；PS 7+ 用 `ProcessStartInfo.ArgumentList`（逐项转义，不经 shell）；PS 5.1（.NET Framework 无 `ArgumentList`）用 `ProcessStartInfo.Arguments`，按 Windows `CommandLineToArgvW` 规则对每项加引号/转义（含空格、`"`、尾反斜杠），**两版本对同一 argv 产生等效命令行**，由 `VER-STD-066` 双版本断言；
+   - `FileName` 必须是无元字符的可执行路径（或 `powershell.exe`/`python` 等白名单解释器），不得含 shell 元字符。
+6. **白名单精确匹配（r4 §三.7）**：`-TestCommand` 与任务定义区"测试方法"中的命令**逐字精确对应**——比较规范化 = N1–N2 + `Trim()` + 连续空白折叠为单空格（仅用于比较，不进内容哈希）；不一致、拼接、追加、替换 → 拒绝（退出码 2）。定义区命令是 A3 哈希范围的一部分，**从机制上禁止用未约束的动态命令绕过 A3**。
+7. **超时与进程树终止（r4 §三.6）**：`-TimeoutSec` 默认 600，范围 (0, 3600]；超时 → 终止**整个进程树**：PS 7+ 用 `Process.Kill(entireProcessTree: $true)`；PS 5.1 无树杀 API，用固定参数 `taskkill /PID <pid> /T /F`（PID 为整数、无用户输入拼接）；终止后判失败（退出码 3，证据标 `timeout`，仍记录已采集输出与耗时）。
+8. **输出处理（r4 §三.6）**：stdout/stderr 两个独立有界读取器持续排空（避免管道死锁）：
+   - **存储有界**：每流只保留末 20 行且总字节 ≤ 1 MB，超出标 `truncated`（继续排空但不存储）；
+   - **全量哈希**：边排空边对完整字节流做增量 SHA-256（`TransformBlock`），证据记 `output_sha256`（与存储长度无关）；
+   - **死锁防护**：父子进程必须同时读两流；读取在超时判定后仍要排空至 EOF 或进程退出；
+   - 工作目录固定为项目根（解析后必须仍在根内，否则拒绝）；不修改继承的环境变量，不读取 `.env`。
 
 **关键任务（人工验收）**：
 
@@ -535,25 +618,38 @@ jobs:
 ### 10.1 新增脚本接口
 
 ```powershell
-check-approval.ps1   -ChangeDir <path> [-Json] [-FailOnSimulated]
+# 审批校验（r4：-AllowSimulated 为演练专用；simulated 默认拒绝）
+check-approval.ps1   -ChangeDir <path> [-Json] [-AllowSimulated] [-DrillMode]
+#   退出码：0 全部有效 ｜ 1 存在 MISSING/STALE/INVALID/SIMULATED ｜ 2 缺失或不可解析
+#   -AllowSimulated：仅演练（示例/培训）接受 simulated 记录；真实门禁禁止使用
+
 validate-project.ps1 -ProjectRoot <path> [-CheckStructure] [-CheckLinks] [-CheckTemplates]
-                      [-CheckVersion] [-CheckIds] [-CheckTrace] [-CheckUsable] [-All] [-Json]
-validate-change.ps1  -ChangeDir <path> [-CheckDelta] [-CheckDag] [-CheckStates] [-CheckTrace] [-All]
-                      [-VerifyTask <T###>] [-TestCommand <cmd>] [-Apply] [-Json]
+                      [-CheckVersion] [-CheckIds] [-CheckTrace] [-CheckUsable] [-All]
+                      [-AllowLegacy] [-Json]      # -AllowLegacy：只报告 v1.0 兼容问题，不修改项目、不豁免审批缺失
+
+validate-change.ps1  -ChangeDir <path> [-CheckDelta] [-CheckDag] [-CheckStates] [-CheckTrace] [-All] [-Json]
+                      [-VerifyTask <T###>] [-TestCommand <cmd>] [-TimeoutSec <1..3600>] [-Apply]
+                      [-RedoTask <T###>] [-ListTasks]
+#   -VerifyTask 需同时提供 -TestCommand（与定义区逐字一致）；-Apply 才写状态；退出码 3=测试未通过
+#   -RedoTask：显式重做已 Verified 任务（默认跳过并报告）
+
 init-project.ps1     …新增 [-ForceReport] [-AllowReparsePoints] [-AllowVersionMismatch]
-ci-validate.ps1      -PowerShellHost <powershell|pwsh>
+ci-validate.ps1      -PowerShellHost <powershell|pwsh> [-TimeoutSec <sec>]
 ```
 
 ### 10.2 共用库 `scripts/lib/standard-lib.ps1`
 
 | 函数 | 语义 |
 | --- | --- |
-| `Get-NormalizedText` | 去 BOM、CRLF→LF、去行尾空白、末尾单换行 |
-| `Get-ContentSha256` | 规范化后 SHA-256（小写 hex） |
-| `Get-ApprovalScope` | 提取 `approval-scope` 标记内容；无标记回退整文件 |
-| `Read-JsonFile` / `Write-JsonFile` | 统一编码（UTF-8 无 BOM）与序列化 |
+| `Get-NormalizedText` | **仅**：剥 UTF-8 BOM + 换行符统一（CRLF/CR→LF）；**不删行尾空白、不折末尾换行**（N1–N2，r3/r4 终版） |
+| `Get-ContentSha256` | N1–N2 规范化后 SHA-256（小写 hex）；交付文件用 `Get-RawSha256`（原始字节，不规范化） |
+| `Get-CombinedSha256` | 多 target 组合：路径排序 → `UTF8(path)+LF+hex(H_i)+LF` 流 → SHA-256（§2.2 算法） |
+| `Get-ApprovalScope` | 提取 `approval-scope` 标记区域（忽略 fenced code block 内示例）；按记录 `hash_mode` 决定 scope/整文件；scope 记录无/坏标记 → 抛 `INVALID`（不回退） |
+| `Test-TargetPathSafe` | 相对路径/无 `..`/无盘符/解析后在根内/非常规文件/重解析点越界 → 拒绝 |
+| `Read-JsonFile` / `Write-JsonFile` | 统一编码（UTF-8 无 BOM）与序列化（`ConvertTo-Json -Depth 8`） |
 | `Resolve-SafePath` | 拒绝越界与危险路径 |
-| `Resolve-ReparsePoint` | 检测 Junction/Symlink |
+| `Resolve-ReparsePoint` | 检测 Junction/Symlink（含目标位置判定） |
+| `Invoke-ApprovedCommand` | 白名单精确匹配 + 跨版本参数传递 + 超时树杀 + 有界采集 + 增量全量哈希（§6.3 第 5–8 条） |
 | `New-ExitResult` | 统一 `{code, errors, warnings, summary}` |
 | `Format-ResultTable` | 表格输出（控制台/JSON 双模式） |
 
@@ -580,14 +676,17 @@ ci-validate.ps1      -PowerShellHost <powershell|pwsh>
 
 ## 13. 测试方案
 
-| 层级 | 内容 | 用例 |
+| 层级 | 内容 | 用例（实际编号集合，不使用区间简写） |
 | --- | --- | --- |
-| 单元（脚本函数） | 哈希规范化、范围提取、状态转换、DAG、ProjectId、路径安全 | `VER-STD-001..019` |
-| 行为（正向） | 审批有效、三档初始化、Pi 开关、状态恢复、示例全量 | `VER-STD-020..034` |
-| 行为（负向） | 审批缺失/哈希不匹配/下游过期/非法状态/环依赖/Delta 结构错/路径越界/ReportPath 冲突 | `VER-STD-040..055` |
-| 兼容 | v1.0 快照 `-AllowLegacy`、移动目录、断网 | `VER-STD-030..033` |
-| 双版本 | PS 5.1 与 7+ 跑全部脚本 | `VER-STD-062` |
-| CI | Actions 两个 job 绿 | `VER-STD-063` |
+| 单元（脚本函数） | 哈希规范化、范围提取、组合哈希、路径安全 | `VER-STD-001`、`002`、`003`、`004`、`066`、`076`、`077`、`078` |
+| 审批校验行为 | 正常/缺失/结构错/失效传播/标记篡改/A5 绑定/simulated | `VER-STD-005`、`006`、`007`、`008`、`068`、`069`、`071`–`075`、`079` |
+| 文档与生命周期 | 时序一致性、门禁边界、权限矩阵、状态机 | `VER-STD-009`、`010`、`011`、`012`、`013`、`014`、`015` |
+| VerifyTask 与状态 | 授予/拒绝/恢复/超时/白名单 | `VER-STD-016`–`019`、`070` |
+| 行为（正向） | 三档初始化、Pi 开关、移动离线、v1.0 兼容 | `VER-STD-020`–`031` |
+| 校验脚本负向 | ID/追踪/环/状态/Delta/漂移/语义声明 | `VER-STD-040`–`048` |
+| 初始化负向 | 危险路径/预检/ReportPath/ProjectId/换档/Unicode/失败报告 | `VER-STD-050`–`059` |
+| 示例 | 模拟审批/边界测试/干净重跑 | `VER-STD-060`、`061`、`062` |
+| CI 与性能 | workflow、双环境、计时 | `VER-STD-063`、`064`、`065`、`067` |
 
 测试组织：`tests/standard/`（PowerShell，自研轻量断言 `Assert-StdEqual` 等，不引 Pester）。
 
@@ -609,16 +708,19 @@ ci-validate.ps1      -PowerShellHost <powershell|pwsh>
 | 模板破坏性变更导致旧项目红 | 用户升级即报错 | `-AllowLegacy` + 迁移文档 + 只报告不修改 |
 | 人工手写 JSON 易错 | 审批被误判 | 错误信息带字段/行号 + example 文件 + 校验脚本 |
 | CI runner 差异 | 假红灯 | 双版本矩阵 + 固定 Python 版本 |
-| 哈希范围标记被误删 | 回退整文件 + 警告 | 警告升级为 ERROR（配置项） |
+| 哈希范围标记被误删 | `INVALID`（scope 记录），不回退（r4 终版） | 演练/迁移需显式 `-AllowSimulated` 或重建记录，不得静默降级 |
 | 状态机文档与校验器不一致 | 规则失效 | 单一来源（`specs/task-template.md` §3 状态表），校验器读同一份规范定义的硬编码集合 + 文档一致性检查 |
+
+<!-- approval-scope:end stage=A2 -->
 
 ## 17. 设计变更记录
 
 | 日期 | 变更 | 原因 |
 | --- | --- | --- |
 | 2026-12-12 | 初稿 | 依 `requirements.md` 草案 |
-| 2026-12-13 | r2：§2.1 Schema 版本策略；§2.2 标记缺陷判定表；新增 §2.5 跨 PS 哈希规范化（N1–N5）；新增 §3.3 审批依赖/失效传播/门禁职责边界；新增 §4.5 三档能力边界；新增 §6.3 Verified 授予与关键任务、原 6.3 顺延为 6.4；§8.1 证据规格；新增 §9.0 方案比较 | 第二轮审查（Q-001..Q-005 决定 + 审查意见 §二.1/2/6/7） |
+| 2026-12-13 | r2：§2.1 Schema 版本策略；§2.2 标记缺陷判定表；新增 §2.5 跨 PS 哈希规范化（当时 N1–N5，r3 已收窄为 N1–N3）；新增 §3.3 审批依赖/失效传播/门禁职责边界；新增 §4.5 三档能力边界；新增 §6.3 Verified 授予与关键任务、原 6.3 顺延为 6.4；§8.1 证据规格；新增 §9.0 方案比较 | 第二轮审查（Q-001..Q-005 决定 + 审查意见 §二.1/2/6/7） |
 | 2026-12-13 | r3：§2.1 增 `hash_mode`/`commit_sha` 字段与 A5 三项绑定核对；§2.2 删除/破坏标记一律 INVALID（按 hash_mode 区分 legacy）；§2.5 规范化收窄为仅 BOM+换行符（N1–N3，不删行尾空白/末尾换行）；§3.3 A5 行改绑发布清单；§6.3 增安全执行五条（直接启动/白名单精确匹配/超时/输出上限/工作目录） | 第三轮审查决定（§三.1/2/3/4） |
+| 2026-12-13 | r4：§2.1 增 `gates_required`、simulated 默认拒绝、release-manifest Schema（原始字节哈希、changes[] A4 核验）；§2.2 增阶段 hash_mode 规则、fence 忽略、多 target 组合算法、target 路径安全；§2.3 与 §3.3 依赖定义统一（A1:[A0]）；§3.3 增 A2 对象修正（无 data-model、ADR 先行）与两种依赖结构；§6.3 增跨版本进程契约（参数传递/树杀/有界采集/增量哈希）；§10.1 补齐真实参数；§10.2 清理旧规范化定义；§13 改为显式编号集合 | 第四轮审查（r4 §一–§七） |
 
 ## 18. 审批（A2）
 

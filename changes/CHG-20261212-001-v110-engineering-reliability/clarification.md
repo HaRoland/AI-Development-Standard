@@ -49,7 +49,7 @@
 
 | 选项 | 做法 | 优点 | 代价 |
 | --- | --- | --- | --- |
-| A（采用） | `<!-- approval-scope:begin stage=X -->` / `end` 标记 | 范围明确；状态/日志更新不影响 A3；模板可读 | 模板需加标记；v1.0 项目需迁移 |
+| A（采用） | `<!-- approval-scope:begin stage=<A1> -->` 与对应 `end`（示意写法，实际使用 A0–A5 字面值） | 范围明确；状态/日志更新不影响 A3；模板可读 | 模板需加标记；v1.0 项目需迁移 |
 | B | 固定章节号 | 无需标记 | 章节号变动即失效，实现耦合文档排版 |
 | C | 整文件哈希 | 最简单 | 任务状态更新会使 A3 失效（违反 `FR-STD-003`） |
 
@@ -62,7 +62,7 @@
 | begin/end 的 `stage` 属性不一致 | `INVALID` |
 | 同一 stage 的标记嵌套 | `INVALID` |
 | 嵌套了不同 stage 的标记 | `INVALID` |
-| 文件无任何标记 | **回退整文件哈希 + `legacy` 警告**（兼容 v1.0 项目，迁移提示） |
+| 文件无任何标记 | 按记录 `hash_mode` 判定：`file` → 整文件比对（A0/A5 阶段规则本即 file，输出 `file-mode (by design)`；v1.0 迁移记录输出 `legacy` 提示）；`scope` → **`INVALID`**（r3/r4 终版，见下） |
 | 标记存在于不支持的文件类型 | `INVALID` |
 | 标记内容为空（begin 紧挨 end） | `INVALID`（无可批准内容） |
 
@@ -73,6 +73,13 @@
 
 1. **规范化收窄**：删除原"行尾空白裁剪/末尾换行折叠"，只保留 BOM 剥除与换行符统一。所有有意义的原始字符进哈希（代价：行尾空白增删会导致审批失效，属预期）。
 2. **标记删除不降级**：上表"文件无任何标记 → legacy 回退"改为按记录 `hash_mode` 判定——`hash_mode=scope` 而标记被删除/清空/破坏 → **`INVALID`**；只有批准时即 `hash_mode=file` 的记录才走整文件比对。`hash_mode` 一经批准不得改写，改写即 `INVALID`。
+
+**r4 细化（2026-12-13 第四轮审查 §一）**：
+
+1. **阶段 hash_mode 规则**：A0/A5=`file`，A1–A4=`scope`（`design.md` §2.2 规则表）；同记录全部 target 必须同模式，与阶段规则不符 → `INVALID`。
+2. **fence 忽略**：scope 解析跳过 fenced code block（``` / ~~~）内的示例标记；跨围栏标记 → `INVALID`。
+3. **多 target 组合**：路径排序 → `UTF8(path)+LF+hex(单文件哈希)+LF` 流 → SHA-256（含路径、无歧义边界，`VER-STD-077`）。
+4. **target 路径安全**：相对/无 `..`/无盘符/解析后在根内/非常规文件/重解析点越界 → `INVALID`（`EDGE-STD-018`、`VER-STD-078`）。
 
 ---
 
@@ -131,7 +138,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 关联 | `FR-STD-002`、`NFR-STD-002`、`NFR-STD-003` |
-| 决定 | 规范化规则（N1–N5）固定写入 `design.md` §2.5，两版本计算结果必须逐字节一致，由测试断言 |
+| 决定 | 规范化规则（**r4 终版 N1–N3**：仅 BOM 剥除 + 换行符统一 + SHA-256；r2 的 N3/N4 裁剪已废止）固定写入 `design.md` §2.5，两版本计算结果必须逐字节一致，由测试断言 |
 | 决定方 | 项目负责人 + ChatGPT（2026-12-13 审查指示） |
 | 落地 | `design.md` §2.5 |
 
@@ -159,6 +166,7 @@
 | --- | --- |
 | 关联 | `FR-STD-011`、`FR-STD-001` |
 | 决定 | A5 记录必填 `commit_sha`（40 位 hex）；`target` 必含 `quality/reports/release-manifest-<version>.json`（版本 + Commit + 交付物路径与各自 SHA-256）；检查器做三项一致性核对（清单 Commit == 记录、重算交付文件哈希、git HEAD） |
+> **r4 细化**：完整 Schema 见 `design.md §2.1`（`release-manifest/v1`：version/commit_sha/created_at/changes[]/deliverables[]）；**交付文件哈希 = 原始字节 SHA-256**（与审批内容哈希的规范化不同）；负向测试 `VER-STD-071`（路径越界）、`072`（版本不一致）、`073`（重复路径）、`074`（文件缺失）、`079`（changes[] 中变更缺 A4 或未归档）；`changes[]` 每项须核验归档目录存在、其 `approvals.json` 中 A4 VALID 且 `simulated=false`。
 | 决定方 | 项目负责人 + ChatGPT（2026-12-13 第三轮审查 §三.2） |
 | 落地 | `design.md` §2.1、§3.3 |
 
@@ -187,6 +195,8 @@
 
 **影响**：`tasks.md` 模板"测试方法"列要求完整命令行（模板注释需注明）；`-TimeoutSec` 与输出上限进入脚本接口。
 
+**r4 细化**：`design.md §6.3` 第 5–8 条给出跨版本契约——PS 7+ 用 `ArgumentList`、PS 5.1 按 `CommandLineToArgvW` 规则序列化 `Arguments`（同一 argv 等效命令行，`VER-STD-066` 断言）；进程树终止 PS 7+ `Kill(tree)` / PS 5.1 `taskkill /T /F`；输出双流有界读取（末 20 行、1 MB）+ 边排空边增量 SHA-256（`output_sha256`）；命令比较规范化 = N1–N2 + Trim + 空白折叠（仅比较用）。
+
 ---
 
 # 第二部分：已决问题（S-001..S-006，2026-12-13 第三轮审查采纳推荐值）
@@ -199,6 +209,7 @@
 | `S-002` | A5 由项目负责人批准 |
 | `S-003` | 时间采用带时区的 ISO 8601；无时区 → 结构错误 |
 | `S-004` | `simulated` 标识 + `notes` 必填；**模拟审批不能满足真实门禁** |
+> **r4 强化（任务书 §五.1/§五.2）**：默认行为由"警示"升级为**拒绝**——`check-approval.ps1` 对 `simulated=true` 判 `SIMULATED`（退出码 1），仅显式 `-AllowSimulated`（演练模式）可接受；演练仅限示例/培训场景，真实门禁（G1/G4/G5）与审批流程禁止使用该开关（`VER-STD-075`）。
 | `S-005` | 有真实 Commit SHA 则记录，否则 `unknown`，**不得推测** |
 | `S-006` | `-AllowLegacy` 仅报告兼容性问题，**不自动修改项目、不豁免安全门禁** |
 
@@ -249,7 +260,7 @@
 
 | 选项 | 优点 | 代价 |
 | --- | --- | --- |
-| A（推荐） | `simulated: true` + `notes` 必填原因；脚本输出警示行；`-FailOnSimulated` 可令其失败 | 机制明确、可被脚本强制 |
+| A（推荐） | `simulated: true` + `notes` 必填原因；**r4 终版：默认拒绝（退出 1），仅 `-AllowSimulated` 演练放行** | 机制明确、可被脚本强制 |
 | B | 单独目录（如 `examples/` 不参与检查） | 粗糙：真实演练也可能在正式目录 |
 | C | 文件名标记（`approvals.simulated.json`） | 会破坏"固定文件名"约定 |
 
@@ -303,3 +314,4 @@
 | Q-006、Q-007（r3 新增） | **已决**（2026-12-13 第三轮审查 §三.2/§三.3） |
 | S-001..S-006 | **已决**（2026-12-13 第三轮审查，采纳全部推荐值） |
 | A1/A2/A3 | **未签署**；本文件与需求/设计/任务保持 `Draft`，当前唯一未决即正式签署 |
+| r4 细化（§一–§七） | **已决并落地**：阶段 hash_mode、fence 忽略、多 target 算法、路径安全、release-manifest Schema、simulated 默认拒绝、命令执行跨版本契约、ADR 先行、两种依赖结构 |

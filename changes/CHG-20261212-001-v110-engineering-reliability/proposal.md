@@ -5,6 +5,7 @@
 > 基线版本：V1.0.0 ｜ 基线提交：`e5b1f6f753917b6f305d4018fe6a1ab328255525`
 > 目标版本：V1.1.0 ｜ 修订：r1(d2209db) → r2(c2d9c2d) → r3(本次)
 > r3 修订（2026-12-13 第三轮审查）：哈希规范化收窄为仅 BOM+换行符、标记删除一律 INVALID、A5 绑定 Commit/清单/文件哈希、-VerifyTask 执行安全约束、S-001..006 全部采纳
+> r4 修订（2026-12-13 第四轮审查）：哈希规范全仓统一（N1–N3、阶段 hash_mode、fence 忽略、多 target 算法、路径安全）；Delta 以 requirements 为唯一来源重建（37 FR/43 AC）；任务测试方法列命令化；ADR 草稿前置为 A2 对象；depends_on/gates_required 分离；simulated 默认拒绝；release-manifest Schema；VER 口径 70 个（编号政策见 verification §2.1）
 
 ---
 

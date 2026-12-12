@@ -1,5 +1,7 @@
 # 需求 Spec：V1.1.0 工程可靠性改进
 
+<!-- approval-scope:begin stage=A1 -->
+
 > 能力代码：`STD` ｜ 变更：`CHG-20261212-001-v110-engineering-reliability` ｜ 状态：`Draft`
 > 起草：Piagent（依独立审查意见） ｜ 决策人：项目负责人 + ChatGPT ｜ 日期：2026-12-12
 >
@@ -65,8 +67,8 @@
 
 | ID | 需求描述 | 优先级 |
 | --- | --- | --- |
-| `FR-STD-001` | 每个变更 **MUST** 提供机器可读审批记录 `approvals.json`，每条记录包含：变更 ID、审批阶段（A0–A5）、批准人、批准时间（ISO 8601 含时区）、批准对象路径、内容版本标识、内容 SHA-256、**哈希模式（`hash_mode`：`scope`/`file`）**、依赖阶段、是否模拟（`simulated`）；A5 阶段 **MUST** 额外包含最终代码 `commit_sha`（40 位 hex），其余阶段该字段必须为 `null`。记录结构 **MUST** 可被脚本按固定 schema（`approval-record/v1`）校验。 | P1 |
-| `FR-STD-002` | 审批 **MUST** 绑定被批准内容；内容在哈希范围内变化后该审批 **MUST** 判为失效（哈希不匹配），失效 **MUST** 按依赖关系向下游传播：A1→A2→A3；A4 依赖 A1/A2/A3；A5 依赖 G5 与所含变更的 A4。**哈希规范化 MUST 仅限 UTF-8 BOM 与换行符，不得删除行尾空白、不得裁剪末尾换行、不得改动其他字符。** 当记录为 `hash_mode=scope` 而标记被删除、清空或破坏时 **MUST** 判 `INVALID`，**MUST NOT** 降级为整文件回退。 | P1 |
+| `FR-STD-001` | 每个变更 **MUST** 提供机器可读审批记录 `approvals.json`，每条记录包含：变更 ID、审批阶段（A0–A5）、批准人、批准时间（ISO 8601 含时区）、批准对象路径、内容版本标识、内容 SHA-256、**哈希模式（`hash_mode`：`scope`/`file`，各阶段取值见 `design.md` §2.2 规则表）**、审批阶段依赖 `depends_on`、门禁证据依赖 `gates_required`（与 `depends_on` 为不同数据结构）、是否模拟（`simulated`，**`true` 在真实门禁中默认拒绝，仅显式演练开关可接受**）；A5 阶段 **MUST** 额外包含最终代码 `commit_sha`（40 位 hex），其余阶段该字段必须为 `null`。记录结构 **MUST** 可被脚本按固定 schema（`approval-record/v1`）校验。 | P1 |
+| `FR-STD-002` | 审批 **MUST** 绑定被批准内容；内容在哈希范围内变化后该审批 **MUST** 判为失效（哈希不匹配），失效 **MUST** 按依赖关系向下游传播：A1→A2→A3；A4 依赖 A1/A2/A3；A5 依赖 G5 与所含变更的 A4。**哈希规范化 MUST 仅限 UTF-8 BOM 与换行符，不得删除行尾空白、不得裁剪末尾换行、不得改动其他字符。** 当记录为 `hash_mode=scope` 而标记被删除、清空或破坏时 **MUST** 判 `INVALID`，**MUST NOT** 降级为整文件回退。scope 解析 **MUST** 忽略 fenced code block 内的示例标记；多 `target` **MUST** 按确定性算法组合（含文件路径与无歧义文件边界）；`target` 路径 **MUST** 通过越界与符号链接安全检查（违反 → `INVALID`）。 | P1 |
 | `FR-STD-003` | `tasks.md` **MUST** 将"任务定义"与"执行状态/日志"分离；A3 的哈希范围 **MUST** 只覆盖任务定义，执行状态、执行日志、决策日志、阻塞记录的正常更新 **MUST NOT** 导致 A3 失效。 | P1 |
 | `FR-STD-004` | 系统 **MUST** 提供确定性脚本 `scripts/check-approval.ps1`，检查：审批缺失、记录结构非法、哈希不匹配、下游审批过期；退出码区分通过/失败；输出可读表格与机器可读结果。 | P1 |
 | `FR-STD-005` | 标准 **MUST** 明确写出审批信任边界：SHA-256 只证明"被批准内容与当前内容一致"，**不证明**批准人身份、不防伪造、不替代签名；Agent **MUST NOT** 自行写入人工审批或修改已批准内容；未建立外部强制机制（分支保护/签名/服务端校验）的部分 **MUST** 如实声明。 | P1 |
@@ -189,6 +191,8 @@
 | `EDGE-STD-015` | `nx=3`（最小网格）导出 | 正常 3 行数据 |
 | `EDGE-STD-016` | 记录 `hash_mode=scope` 但标记被删除/清空/破坏 | 判 `INVALID`，不回退整文件 |
 | `EDGE-STD-017` | `-VerifyTask` 传入与定义区不一致的命令，或命令超时/输出超限 | 不一致 → 拒绝（退出码 2）；超时/超限 → 按失败处理（退出码 3，证据标 `timeout`/`truncated`） |
+| `EDGE-STD-018` | 审批 `target` 路径含 `..`/盘符/UNC/绝对路径，或解析后越出根、或经符号链接指向根外 | 判 `INVALID`，不计算哈希 |
+| `EDGE-STD-019` | release-manifest 交付路径越界/重复/文件缺失，或版本与 `VERSION` 不一致 | 逐项判 `INVALID`，A5 不通过 |
 
 ## 8. 验收标准（AC）
 
@@ -205,6 +209,7 @@
 
 - `AC-STD-010`：GIVEN 全仓库文档，WHEN 运行 `validate-standard.ps1`，THEN 无"A4 需要 G5"或"G5 需要归档"的冲突描述（由清单/交叉引用检查覆盖）。
 - `AC-STD-011`：GIVEN 两个已 A4 并归档的变更，WHEN 执行发布流程，THEN G5 与 A5 只针对版本，且不需要重新 A4。
+- `AC-STD-013`（FR-STD-012）：GIVEN `changes/archive-guide.md` 与 `quality-gates/release-acceptance.md`，WHEN 检查前置条件，THEN 归档前置不含 G5/A5，且 G5 不要求变更处于未归档状态。
 - `AC-STD-012`（FR-STD-011）：GIVEN 一个 A5 记录，WHEN 运行检查，THEN 记录 `commit_sha`、发布清单 Commit、交付文件重算哈希三者一致，且 git 可用时与 `git rev-parse HEAD` 相等；任一不符判 `INVALID`。
 
 ### 档位与路径（FR-STD-020..024）
@@ -212,12 +217,15 @@
 - `AC-STD-020`：GIVEN 6 种组合（3 档 × Pi 开关），WHEN 初始化并运行 `validate-project.ps1`，THEN 全部引用可解析、退出码 0。
 - `AC-STD-021`：GIVEN `minimal` 项目，WHEN 打开 `AGENTS.md`，THEN 其中每个文件引用都存在（含轻量门禁与核心模板）。
 - `AC-STD-022`：GIVEN 生成项目，WHEN 移动到新目录并断网，THEN `validate-project.ps1` 与示例测试通过。
+- `AC-STD-023`（FR-STD-023）：GIVEN 生成项目，WHEN 检查 `.ai-standard.json`，THEN 含 `standard_version`、`standard_commit`（有真实 SHA 记 sha，否则 `unknown`，不得推测）、`file_hashes`，且受管文件重算哈希与清单一致。
+- `AC-STD-024`（FR-STD-020）：GIVEN `docs/PATH-MAP.md` 与初始化产物，WHEN 逐条比对，THEN 每条标准文件→项目路径的映射与实际生成结果一致，无未登记映射。
 
 ### 阶段权限（FR-STD-030..032）
 
 - `AC-STD-030`：GIVEN 未批准变更，WHEN Agent 执行只读调查/起草需求，THEN 允许且 Skill/Prompt 不要求 A1。
 - `AC-STD-031`：GIVEN 未批准变更，WHEN Agent 尝试修改业务代码，THEN 被阻止并输出待批准清单。
 - `AC-STD-032`：GIVEN 需求缺少异常行为定义，WHEN Agent 实现，THEN 必须停止并进入澄清。
+- `AC-STD-033`（FR-STD-031）：GIVEN 已授权的原型位于 `prototype/<slug>/`，WHEN 正式模块引用原型代码或原型文件出现在交付物中，THEN 校验报错；原型授权文件缺范围/时限/隔离 → 校验失败。
 
 ### 任务状态（FR-STD-040..044）
 
@@ -233,6 +241,8 @@
 - `AC-STD-050`：GIVEN 示例仓库，WHEN 查看审批记录，THEN 每条含 `"simulated": true` 与示例说明。
 - `AC-STD-051`：GIVEN 干净检出，WHEN 运行全量测试，THEN 新增边界用例通过，数量与结果本次实测记录。
 - `AC-STD-052`：GIVEN 示例宪法与 CSV 接口文档，WHEN 对照，THEN 版本策略表述一致。
+- `AC-STD-053`（FR-STD-053）：GIVEN 已归档的历史验证文件，WHEN `git diff main..HEAD`，THEN 历史 `verification.md` 等原始记录未被修改（仅追加修订记录）。
+- `AC-STD-054`（FR-STD-052）：GIVEN 干净检出，WHEN 运行性能测量，THEN 记录包含本次实际命令与输出（时间戳晚于本次检出），不得引用旧版本数值。
 
 ### 自动化与 CI（FR-STD-060..064）
 
@@ -241,17 +251,23 @@
 - `AC-STD-062`（FR-STD-063）：GIVEN 推送分支，WHEN GitHub Actions 运行，THEN 两个 PowerShell 执行环境均绿；日志中无敏感信息。
 - `AC-STD-063`（FR-STD-063）：GIVEN workflow 文件，WHEN 检查触发与步骤，THEN 含 push/pull_request 触发与四类测试步骤（标准校验/初始化行为/生成项目/示例）。
 - `AC-STD-064`（FR-STD-064）：GIVEN workflow 文件，WHEN 检查权限与凭据，THEN 仅 `contents: read`、无 secrets、无 artifact 上传、无推送能力。
+- `AC-STD-065`（FR-STD-062）：GIVEN 三个校验脚本的输出，WHEN 检查，THEN 含"语义审查由 G1/G4 人工门禁负责"声明行，且不出现以关键词匹配冒充"方案合理性"的结论。
 
 ### 初始化（FR-STD-070..073）
 
 - `AC-STD-070`（FR-STD-070）：GIVEN 目标为已存在文件、盘符根、仓库内部、Junction，WHEN 初始化，THEN 拒绝且给出原因，未写入任何文件。
 - `AC-STD-071`（FR-STD-072）：GIVEN `ReportPath` 已存在，WHEN 初始化，THEN 失败；加 `-ForceReport` 才覆盖。
 - `AC-STD-072`（FR-STD-073）：GIVEN 已初始化项目，WHEN 用不同档位再次初始化，THEN 不删除文件并报告差异。
+- `AC-STD-073`（FR-STD-071）：GIVEN 标准仓库模板缺失或版本与清单不一致，WHEN 执行初始化，THEN 预检失败、退出非 0，且未写入任何文件。
 
 ### 版本（FR-STD-080..081）
 
 - `AC-STD-080`：GIVEN 分支完成，WHEN 检查，THEN `VERSION`=1.1.0、CHANGELOG 有对应条目、迁移/影响文档存在、SOURCES 有更新记录。
 - `AC-STD-081`：GIVEN 仓库历史，WHEN `git log main..HEAD`，THEN main 未被改写；无 LICENSE 文件。
+
+### 交付方式（FR-STD-090）
+
+- `AC-STD-090`：GIVEN 分支已推送，WHEN 检查 PR，THEN PR 指向 `main`、状态 open、未合并；`main` SHA 与基线 `e5b1f6f` 一致；r1/r2/r3/r4 提交历史完整保留。
 
 ## 9. 依赖与假设
 
@@ -262,6 +278,8 @@
 | 假设 | 审批人由项目负责人手工填写 `approvals.json` | 信任边界 | 已在文档声明局限 |
 | 假设 | 项目内测试命令可由人工在 G2 记录 | Verified 证据 | 关键任务强制人工验收 |
 
+<!-- approval-scope:end stage=A1 -->
+
 ## 10. 澄清问题状态
 
 ### 10.1 已决（2026-12-13 审查指示；待 A1 签署后随需求正式生效）
@@ -269,7 +287,7 @@
 | 问题 | 决定 | 落地位置 |
 | --- | --- | --- |
 | `Q-001` | 采用 JSON 审批记录，明确 Schema 版本（`approval-record/v1`） | `design.md` §2.1 |
-| `Q-002` | 采用 approval-scope 标记 + SHA-256；无标记回退整文件哈希并警告；标记重复或格式错误判定为 `INVALID` | `design.md` §2.2、§2.5 |
+| `Q-002` | 采用 approval-scope 标记 + SHA-256；**r3/r4 修正**：规范化仅 BOM+换行；按 `hash_mode` 判定——scope 记录无/坏标记 → `INVALID`（不回退），file 记录整文件比对；标记重复或格式错误 → `INVALID` | `design.md` §2.2、§2.5 |
 | `Q-003` | 普通任务用显式 `-VerifyTask` 授予 `Verified`；关键任务人工验收；**关键任务判定标准与清单在 A3 批准时确定，Agent 不得自定** | `design.md` §6.3、`tasks.md` §4 关键任务表 |
 | `Q-004` | 采用自包含轻量 minimal，明确支持与不支持范围 | `design.md` §4.5 |
 
@@ -295,6 +313,7 @@
 | 2026-12-12 | 初稿 | 独立审查 V1.0.0 | — |
 | 2026-12-13 | r2：FR-STD-060 收紧措辞；063 拆出 064（CI 安全）；041 拆出 042 并新增 044；071/072/073 重新分工；AC-043/044/063/064 新增；4.9/4.10 标为交付约束组；新增 §13 FR 自查 | 第二轮审查要求（审查意见 4、5、6、7） | 需求数 35→37，AC 27→31；追踪矩阵同步更新 |
 | 2026-12-13 | r3：FR-001 增 `hash_mode`/A5 `commit_sha`；FR-002 增规范化红线（仅 BOM+换行）与标记删除→INVALID；FR-011 增 A5 三项绑定；FR-042 增命令执行安全约束；S-001..006 改为已决；新增 EDGE-016/017、AC-006/012/045 | 第三轮审查决定（§二、§三） | AC 31→34，EDGE 15→17，VER 54→57 |
+| 2026-12-13 | r4：FR-001 增 `gates_required` 与 simulated 默认拒绝；FR-002 增 fence 忽略、多 target 组合、target 路径安全；新增 EDGE-018/019、AC-023/033/053/054/065/073/090；A1 scope 标记；§10.1 旧定义清理 | 第四轮审查（r4 §一/§二/§五） | AC 34→41，EDGE 17→19 |
 
 ## 12. 审批（A1）
 
@@ -313,4 +332,9 @@
 | 超出八项改进范围 | `FR-STD-080/081`（版本管理）与 `FR-STD-090`（Git 交付）不属八项改进，但为任务书 §10/§11 的明确要求 → 保留并单列为"交付约束组"（§4.9、§4.10），不计入八项改进统计。 | 已标注 |
 | NFR/EDGE 可追溯 | 6 条 NFR、15 条 EDGE 均映射到设计章节/任务/VER，见 `verification.md` §5 扩展矩阵。 | 已补 |
 
-自查后计数：FR 37、NFR 6、EDGE 17、AC 34、VER 57（r3 增 EDGE-016/017、AC-006/012/045、VER-068/069/070；FR 数量不变）。
+自查后计数（r4）：FR 37、NFR 6、EDGE 19、AC 43、VER 70。
+
+- FR：001–005、010–012、020–024、030–032、040–044、050–053、060–064、070–073、080–081、090（共 37）。
+- AC：001–006、010–013、020–024、030–033、040–045、050–054、060–065、070–073、080–081、090（共 43；r4 增 013/023/024/033/053/054/065/073/090）。
+- EDGE：001–019（共 19；r4 增 018/019）。
+- VER：001–031、040–048、050–079（共 70；保留未用编号 032–039、049；详见 `verification.md` §2 编号政策）。
