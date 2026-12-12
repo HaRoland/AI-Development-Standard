@@ -61,6 +61,13 @@
 | `simulated` | 是 | `true` = 示例/演练，脚本输出警示，不得作为真实证明 |
 | `notes` | 否 | 模拟审批必填原因（`simulated=true` 时必填） |
 
+**Schema 版本策略（Q-001 决定）**：
+
+- `schema` 必填，当前 `approval-record/v1`；
+- `check-approval.ps1` 遇到未知 schema 版本 → 拒绝执行并提示升级，**不静默降级**；
+- 破坏性字段变更必须升 `v2` 并写入迁移文档；可选字段新增可保留在 `v1`；
+- 校验器对 `schema` 非法（缺失/非字符串/未知值）判定 `INVALID`。
+
 **追加语义**：同一阶段重新批准时，旧记录移入 `history[]`（含 `superseded_at`、`superseded_reason`），`approvals[]` 只保留当前有效记录。这样"批准后修改 → 重新批准"有审计链。
 
 ### 2.2 哈希范围标记
@@ -73,6 +80,20 @@
 
 - 无标记时回退：对 `target` 中每个文件整文件哈希（规范化后），并在输出中给 `legacy` 警告。
 - **多区域**：同一阶段允许多对标记（如 `tasks.md` 的 §2 与 §4）；哈希对象为按出现顺序拼接的区域内容（每区域规范化后，以单个 `\n` 连接）。
+
+**标记缺陷判定表（Q-002 决定：重复/格式错误 → `INVALID`，不回退）**：
+
+| 情形 | 判定 |
+| --- | --- |
+| 成对、stage 一致、非空内容、位于允许文件 | 取区域规范化后哈希 |
+| begin/end 数量不配对 | `INVALID` |
+| 同对 begin/end 的 `stage` 属性不一致 | `INVALID` |
+| 标记嵌套（同 stage 或跨 stage） | `INVALID` |
+| 标记内容为空（begin 紧挨 end） | `INVALID` |
+| 标记属性格式非法（缺 `stage=` 或 stage 不在 A0–A5） | `INVALID` |
+| 文件无任何标记 | **回退整文件哈希 + `legacy` 警告**（兼容 v1.0，附迁移提示） |
+
+> 设计意图：`INVALID` = 记录/范围本身不可信，必须修复；`legacy` = 合法但范围粗粒度，只警告。二者不混用。
 - 规范化（**不进哈希的内容**）：行尾空白、末尾空行差异、UTF-8 BOM；**进哈希的内容**：其余字节。
 - 规则：`A1` 覆盖需求；`A2` 覆盖设计（含数据模型/ADR）；`A3` **只**覆盖 `tasks.md` 中"任务定义"区（§2 总表 + §4 定义区），不覆盖 §3 状态、§5 日志、§6 决策、§7 阻塞；`A4` 覆盖 `verification.md` 结论区 + 追踪矩阵；`A5` 覆盖版本清单与发布记录。
 
@@ -107,6 +128,29 @@ check-approval.ps1 -ChangeDir <path> [-Json] [-FailOnSimulated]
      Agent 不得写入或修改审批记录。无外部强制机制（分支保护/签名/服务端校验）。
 ```
 
+### 2.5 哈希规范化规范（跨 Windows PowerShell 5.1 与 7+，Q-005 决定）
+
+**目标**：同一逻辑内容在 PS 5.1、PS 7+、不同换行符配置（`core.autocrlf`）、不同编辑器（行尾空白差异）下产生**逐字节一致**的 SHA-256。
+
+#### 规范化步骤（N1–N5，顺序固定）
+
+| 步骤 | 动作 | 说明 |
+| --- | --- | --- |
+| N1 | 原始字节读入（`File.ReadAllBytes`），按 UTF-8 严格解码（容忍 BOM 并剥除） | 解码失败 → `INVALID`，不静默替换字符 |
+| N2 | 行尾统一：`\r\n` → `\n`，孤立 `\r` → `\n` | 消除 CRLF/LF 差异 |
+| N3 | 每行去除行尾空白（空格、Tab） | 消除编辑器自动追加空白 |
+| N4 | 删除文本末尾所有 `\n`；若剩余文本非空则追加一个 `\n`；若剩余为空则保持空串 | 消除末尾换行次数差异 |
+| N5 | 取 UTF-8（无 BOM）字节，`SHA256.Create().ComputeHash()`，输出小写 hex | 哈希计算 |
+
+#### 跨版本实现硬规则
+
+1. **禁止**用 `Get-Content` 读哈希输入（PS 5.1 默认 ANSI、PS 7 默认 UTF8，编码不一致）；统一走字节流。
+2. **禁止**用 `Get-FileHash`（对原始字节、不做规范化）；统一用 .NET `System.Security.Cryptography.SHA256`。
+3. 日期/数字格式化统一 `CultureInfo.InvariantCulture`；hex 固定小写。
+4. `approvals.json` **本身不参与哈希**（只读字段），因此两版本 JSON 序列化转义差异不影响审批判定。
+5. 双版本一致性由测试断言：同一固定输入在 PS 5.1 与 PS 7+ 计算，结果必须相等（`VER-STD-004`）。
+6. 范围提取（§2.2）在 N1–N3 之后进行，保证标记边界在不同换行配置下稳定。
+
 ## 3. 生命周期统一（修订二）
 
 ### 3.1 唯一时序（所有文件必须引用同一表述）
@@ -139,6 +183,41 @@ check-approval.ps1 -ChangeDir <path> [-Json] [-FailOnSimulated]
 | `workflows/release.md` | 无 A5 | 增加 A5 节点与记录 |
 | `prompts/release.md` | 无 A5 | 增加 A5 检查与 `approvals.json` 写入指引 |
 | `changes/proposal-template.md` §9 | 手工表 | 指向 `approvals.json` |
+
+### 3.3 审批依赖、失效传播与门禁职责边界（审查意见 §二.6）
+
+#### A0–A5 审批依赖关系
+
+| 阶段 | 内容哈希范围 | `depends_on` | 签署人 | 前置门禁 |
+| --- | --- | --- | --- | --- |
+| A0 立项 | `constitution.md` + `knowledge/project-overview.md` | `[]` | 项目负责人 | G0 |
+| A1 需求 | `requirements.md` 需求区 + Delta Spec | `[A0]` | 项目负责人（ChatGPT 论证入 notes） | — |
+| A2 设计 | `design.md` 设计区 + `data-model.md` + ADR | `[A1]` | 项目负责人 + ChatGPT | — |
+| A3 任务 | `tasks.md` 定义区（含关键任务表） | `[A1, A2]` | 项目负责人 | — |
+| A4 变更验收 | `verification.md` 结论区 + 追踪矩阵 | `[A1, A2, A3]` | 项目负责人 | G2/G3/G4 全绿 |
+| A5 版本发布 | 版本清单 + 发布记录 + CHANGELOG 区 | `[G5]`（引用非审批阶段） | 项目负责人 | G5 通过且所含变更均已 A4+归档 |
+
+#### 失效传播规则（`check-approval.ps1` 实现）
+
+1. **阶段内失效**：哈希不匹配 → 该阶段 `STALE`；结构错误/标记缺陷 → `INVALID`；无记录 → `MISSING`。
+2. **向下传播**：阶段 X 失效 → 所有 `depends_on` 含 X 的阶段直接标 `STALE`（**不再重新计算哈希**，只标状态并列出原因链）。
+3. **链式展示**：输出必须给出原因链，如 `A3 STALE ← A2 哈希不匹配`。
+4. **A5 特殊规则**：A5 依赖 G5 + 所含变更的 A4；任一 A4 `STALE/MISSING/INVALID` → A5 `STALE`。
+5. **重新批准**：旧记录移入 `history[]`（`superseded_at`/`superseded_reason`），新记录进入 `approvals[]`；传播基于当前记录。
+6. **不向下失效的情形**：状态表/日志/执行证据更新（不属任何阶段哈希范围）不触发传播。
+
+#### 门禁职责边界（G0–G5 各查什么、不查什么、谁签）
+
+| 门禁 | 负责检查 | **不负责**（避免与审批重叠） | 产出 | 人工签署 |
+| --- | --- | --- | --- | --- |
+| G0 初始化 | 结构/引用/命令可用 | 不判断需求合理性 | `quality/reports/G0-*` | A0 |
+| G1 编码前 | 审批有效性（调 `check-approval.ps1`）+ 需求/设计/任务完整性 + 机械一致性 | 不做语义/方案合理性裁决（那是 A1/A2/A3 签署人的事） | `G1-*` | A1/A2/A3 签署时 |
+| G2 任务完成 | 单任务：编译/测试/范围/记录（`Done` 前置） | 不授予 `Verified`（授予见 §6.3） | `G2-*` | — （门禁结论） |
+| G3 集成回归 | 全量测试/回归/接口一致/性能 | 不判断 Spec 语义一致性（留给 G4） | `G3-*` | — |
+| G4 Spec 一致性 | 需求↔代码↔追踪矩阵机械比对 + 语义抽查 | 不重新审批需求（发现差异 → 回 A1/A2） | `G4-*` | — |
+| G5 发布 | 冻结版本的全量重跑、交付物、文档、版本 | 不验收单个变更（那是 A4）、不重新 A4 | `G5-*` | A5 |
+
+**边界原则**：门禁产出**证据**，审批产生**授权**；门禁通过不等于审批通过，审批不得跳过门禁证据。
 
 ## 4. 生成项目路径与档位（修订三）
 
@@ -199,6 +278,34 @@ check-approval.ps1 -ChangeDir <path> [-Json] [-FailOnSimulated]
 - 生成项目**不引用**标准仓库绝对路径（脚本只在 `standard_root` 字段记录来源，供追溯）。
 - 项目内所有校验脚本复制到 `scripts/`（standard/full）或内联为 `validate-project.ps1`（minimal 也复制，因为它是自包含的）。
 - 测试：初始化 → 整目录移动 → 断网运行 `validate-project.ps1` 与示例测试。
+
+### 4.5 三档能力边界（Q-004 决定：支持范围与不支持范围必须明示）
+
+> 同一清单必须出现在：本设计、`README.md` 档位表、生成项目的 `AGENTS.md`/`AGENTS-lite`、初始化报告。
+
+| 能力 | minimal | standard | full | 受 `-WithPiAdapter` 影响 |
+| --- | --- | --- | --- | --- |
+| `AGENTS.md` 入口（自包含、无悬空引用） | ✅ AGENTS-lite | ✅ | ✅ | 否 |
+| `constitution.md` 项目宪法 | ✅ | ✅ | ✅ | 否 |
+| `knowledge/project-overview.md` | ✅ | ✅ | ✅ | 否 |
+| `specs/index.md` + `specs/baseline/` | ✅ | ✅ | ✅ | 否 |
+| `changes/` + `templates/`（proposal/delta/archive-guide） | ✅ | ✅ | ✅ | 否 |
+| 核心模板 requirements/design/task/verification | ✅（仅 4 个） | ✅（12 个） | ✅（12 个） | 否 |
+| `decisions/` + ADR 模板 | ❌ | ✅ | ✅ | 否 |
+| `knowledge/` 实例（architecture/dependencies/debt/modules/interfaces） | ❌ | ✅ | ✅ | 否 |
+| `agent-rules/`（6 篇） | ❌（内联进 AGENTS-lite） | ✅ | ✅ | 否 |
+| 门禁 | ✅ G1-lite/G2-lite | ✅ G0–G5 全量 | ✅ G0–G5 全量 | 否 |
+| `workflows/` 6 篇 | ❌（AGENTS-lite 内联轻量流程） | ❌ | ✅ | 否 |
+| `profiles/` 4 篇 | ❌ | ❌ | ✅ | 否 |
+| `integrations/` | ❌ | ❌ | ✅ | 否 |
+| Prompt（`.pi/prompts/`） | ✅ 仅 2 个（requirements-analysis、implementation） | ✅ 10 个 | ✅ 10 个 | **是**（无此开关则不生成 `.pi/`） |
+| Pi Skill（`.pi/skills/ai-sdd/`） | ✅ | ✅ | ✅ | **是** |
+| 项目内校验脚本（`validate-project.ps1` 等） | ✅ | ✅ | ✅ | 否 |
+| `.ai-standard.json` 标准清单 | ✅ | ✅ | ✅ | 否 |
+
+**minimal 明确不支持**：ADR/知识库分层、完整门禁 G3–G5、工作流文档、技术栈 profile、集成说明、10 个完整 Prompt。
+**升级到 standard 的判据**：多变更并行、需要 ADR 或架构文档、需要 G3–G5 完整门禁、需要 profiles。
+**Prompt 裁剪规则**：`prompt-manifest.json` 中 `profiles` 字段决定复制范围；`requires` 依赖缺失时跳过并在报告中列 `N/A`，**绝不生成指向缺失文件的 Prompt**。
 
 ## 5. 阶段权限（修订四）
 
@@ -270,7 +377,30 @@ Cancelled→ (终态)
 - 新：**G2 = `Done` 的进入条件**：实现 + 自测通过 → 过 G2 → 才写 `Done`；G2 报告是 `Done` 的证据。
 - `Verified` 在 G2 之后由 `-VerifyTask`（自动化，非关键）或人工授予；未 `Verified` 时下游仍 `Blocked`。
 
-### 6.3 恢复与幂等
+### 6.3 `Verified` 授予与关键任务（Q-003 决定）
+
+**普通任务（非关键）**：
+
+```text
+validate-change.ps1 -ChangeDir <dir> -VerifyTask T013 -TestCommand "<该任务在 tasks.md 定义区已批准的测试方法命令>" -Apply
+```
+
+执行流程与硬约束：
+
+1. **命令必须来自定义区**：`-TestCommand` 必须与 `tasks.md` 任务定义中"测试方法"列一致（属 A3 哈希范围）；不一致 → 拒绝（退出码 2），防止 Agent 现编命令。
+2. **真实执行**：必须实际运行命令（禁止只写记录）；捕获退出码、耗时、stdout/stderr 末 20 行、完整输出的 SHA-256、主机名、时间（ISO 8601 含时区）。
+3. **证据留存**：写入 `tasks.md` §5 日志的 `VERIFY EVIDENCE` 块；§3 状态行记 `verified_by=gate:verify-task`、`verified_at`、证据引用。
+4. **失败不降级**：退出码非 0 → 保持 `Done`，报告失败证据（退出码 3），**禁止**通过改断言/跳过用例使其通过。
+
+**关键任务（人工验收）**：
+
+- 关键任务判定标准与清单在 **A3 批准时**写入 `tasks.md` §4.1 关键任务表（定义区，受 A3 哈希保护）；
+- Agent **不得**自行增删关键标记；`-VerifyTask` 对关键任务拒绝授予，只接受 `verified_by=human:<姓名>`（由负责人手工更新状态表）；
+- 关键任务的判定维度（A3 时确认）：影响公共接口/数据格式、影响核心算法正确性、影响交付打包、涉及审批/校验脚本本身。
+
+**反自授**：`validate-change.ps1` 校验 `verified_by` 必须为 `gate:verify-task`（附证据块）或 `human:<name>`；出现 `agent`/`piagent`/`codex` 等值 → 判 `INVALID`（对应 `AC-STD-044`）。
+
+### 6.4 恢复与幂等（`FR-STD-044`）
 
 - 持久化：`tasks.md` §3 状态表（含 `updated_at`、`verified_by`）+ §5 日志最后 3 条事件。
 - 恢复：读状态表 → `Verified/Done` 的任务跳过并输出"已存在结果，未重做"；`InProgress` → 读日志判断"最后动作"并提示继续。
@@ -293,6 +423,8 @@ Cancelled→ (终态)
 | `validate-project.ps1` | 结构、引用路径、必需模板、版本一致性、审批存在性、ID 唯一性、追踪完整性、受管文件漂移、Prompt 依赖 | 0 通过 / 1 有错误 / 2 用法错误 |
 | `validate-change.ps1` | 变更内：FR↔AC↔VER↔T 引用、任务依赖 DAG/环、状态转换合法性、Delta 结构、审批绑定 | 同上；`-VerifyTask` 时 3=测试未通过 |
 | `check-approval.ps1` | 审批记录 | 0 有效 / 1 有失效 / 2 缺失不可解析 |
+
+**`-VerifyTask` 证据规格（Q-003）**：见 §6.3；证据块字段固定为 `command`、`exit_code`、`duration_ms`、`stdout_tail`（末 20 行）、`output_sha256`、`executed_at`、`executed_by`、`host`，缺任一字段 → 该任务 `Verified` 判 `INVALID`。
 
 共用逻辑抽到 `scripts/lib/standard-lib.ps1`（点号引入），三脚本 + `validate-standard.ps1` + `init-project.ps1` 共用：哈希规范化、路径解析、JSON 读写、表格输出、退出码。**仍为零第三方依赖。**
 
@@ -350,6 +482,18 @@ jobs:
 - 不使用 secrets；`permissions: contents: read`；不上传 artifact（避免敏感文件外传）；不修改仓库设置。
 
 ## 9. 初始化健壮性（修订八）
+
+### 9.0 方案比较（checklist §4.2 要求的备选方案）
+
+| 项 | 方案 A（采用） | 方案 B（否决） | 方案 C（否决） |
+| --- | --- | --- | --- |
+| 实现方式 | 在现有 `init-project.ps1` 上加固（新增防护/预检/差异报告） | 重写新脚本 `init-project-v2.ps1` 并存 | 新写独立 `validate-init.ps1` 只做检查 |
+| 理由 | 已有脚本经过验证（14 项校验含其行为测试），改动可控、迁移面小 | 双脚本并存导致行为分叉、维护双份、旧项目调用混乱 | 检查不解决写入风险；写入与检查必须同一实现才能闭环 |
+| 越界写入防护 | 写前 `Resolve-Path` 校验 + 重解析点（Junction/Symlink）检测，默认拒绝，`-AllowReparsePoints` 显式放行 | 信任 `New-Item -Force` | 只事后检查已写入文件 |
+| 失败处理 | 分阶段 try/catch + `failed_stage` + 已创建清单 | 单一 catch，静默部分成功 | 只返回非零码 |
+| ReportPath 冲突 | 默认失败，`-ForceReport` 显式覆盖并记 `overwritten` | 静默改名（v1.0 行为） | 覆盖不提示 |
+
+**选型结论**：A。B 引入行为分叉（违反单一事实来源）；C 不防写入。
 
 | 项 | 设计 |
 | --- | --- |
@@ -450,6 +594,7 @@ ci-validate.ps1      -PowerShellHost <powershell|pwsh>
 | 日期 | 变更 | 原因 |
 | --- | --- | --- |
 | 2026-12-12 | 初稿 | 依 `requirements.md` 草案 |
+| 2026-12-13 | r2：§2.1 Schema 版本策略；§2.2 标记缺陷判定表；新增 §2.5 跨 PS 哈希规范化（N1–N5）；新增 §3.3 审批依赖/失效传播/门禁职责边界；新增 §4.5 三档能力边界；新增 §6.3 Verified 授予与关键任务、原 6.3 顺延为 6.4；§8.1 证据规格；新增 §9.0 方案比较 | 第二轮审查（Q-001..Q-005 决定 + 审查意见 §二.1/2/6/7） |
 
 ## 18. 审批（A2）
 

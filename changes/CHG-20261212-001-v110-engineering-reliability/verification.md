@@ -1,7 +1,8 @@
 # 验证记录：V1.1.0 工程可靠性改进
 
 > 变更：`CHG-20261212-001-v110-engineering-reliability`
-> 状态：**计划阶段**。本文件只记录已执行的命令与结果；未执行项一律写 `未执行`。
+> 状态：**计划阶段（r2，2026-12-13）**。本文件只记录已执行的命令与结果；未执行项一律写 `未执行`。
+> r2 更新：追踪矩阵扩展至全部 FR(37)/NFR(6)/EDGE(15)，任务编号对齐 31 任务拆分，新增 `VER-STD-067`。
 
 ---
 
@@ -72,6 +73,7 @@
 | `VER-STD-064` | FR-STD-080 | 单元 | VERSION/CHANGELOG/迁移/影响/SOURCES 五要素 | 齐 | 未执行 | 未执行 |
 | `VER-STD-065` | NFR-STD-004 | 性能 | 全量校验计时 ≤180 s | 达标或说明 | 未执行 | 未执行 |
 | `VER-STD-066` | NFR-STD-002 | 行为 | PS 5.1 与 7+ 双版本跑全部脚本测试 | 全过 | 未执行 | 未执行 |
+| `VER-STD-067` | FR-STD-064 | 单元 | workflow 静态断言：仅 `contents: read`、无 secrets、无 artifact 上传、无推送 | 全部满足 | 未执行 | 未执行 |
 
 ## 3. 命令与原始输出（执行时粘贴）
 
@@ -86,21 +88,86 @@
 | V1.0.0 已有能力回归 | 未执行（计划：`validate-standard.ps1` 全绿即为回归） |
 | 示例工程回归 | 未执行（计划：25+ 用例 + 新增边界用例） |
 
-## 5. 追踪矩阵
+## 5. 追踪矩阵（r2：FR 37 / NFR 6 / EDGE 15 全覆盖；无孤儿）
+
+### 5.1 FR → 设计 → 任务 → 验证
 
 | 需求 | 设计章节 | 任务 | 验证用例 | 状态 |
 | --- | --- | --- | --- | --- |
-| FR-STD-001..005 | §2 | T001,T002,T003,T021 | VER-STD-001..008 | Pending |
-| FR-STD-010..012 | §3 | T004,T020 | VER-STD-009..010 | Pending |
-| FR-STD-020..024 | §4 | T005,T006,T017 | VER-STD-020..031 | Pending |
-| FR-STD-030..032 | §5 | T007 | VER-STD-011..013 | Pending |
-| FR-STD-040..043 | §6 | T008,T009 | VER-STD-014..019 | Pending |
-| FR-STD-050..053 | §7 | T014,T015,T016 | VER-STD-060..062 | Pending |
-| FR-STD-060..063 | §8 | T010,T011,T012,T022 | VER-STD-040..048,063,066 | Pending |
-| FR-STD-070..073 | §9 | T013 | VER-STD-050..059 | Pending |
-| FR-STD-080..081 | §16 | T018,T024,T019 | VER-STD-064 | Pending |
-| FR-STD-090 | §16 | T019 | 人工确认 | Pending |
-| NFR-STD-001..006 | §12,§15 | T010,T013,T023 | VER-STD-065,066 | Pending |
+| FR-STD-001 | §2.1 | T001 | VER-STD-001 | Pending |
+| FR-STD-002 | §2.2,§2.3,§2.5 | T002,T015 | VER-STD-002,004,066 | Pending |
+| FR-STD-003 | §2.2 | T002,T014 | VER-STD-003 | Pending |
+| FR-STD-004 | §2.4 | T003 | VER-STD-005,006,007 | Pending |
+| FR-STD-005 | §2.4 | T003,T004 | VER-STD-008 | Pending |
+| FR-STD-010 | §3.1,§3.2 | T005,T006,T007,T008,T009,T010 | VER-STD-009 | Pending |
+| FR-STD-011 | §3.1,§3.3 | T005,T006,T007 | VER-STD-010 | Pending |
+| FR-STD-012 | §3.2,§3.3 | T006,T007,T008,T010 | VER-STD-010 | Pending |
+| FR-STD-020 | §4.1 | T011 | VER-STD-020 | Pending |
+| FR-STD-021 | §4.1,§4.5 | T011,T012,T027 | VER-STD-021,024,025 | Pending |
+| FR-STD-022 | §4.5 | T012 | VER-STD-024 | Pending |
+| FR-STD-023 | §4.3 | T011,T021 | VER-STD-022 | Pending |
+| FR-STD-024 | §4.4 | T027 | VER-STD-023 | Pending |
+| FR-STD-030 | §5.1 | T013 | VER-STD-011 | Pending |
+| FR-STD-031 | §5.2 | T013 | VER-STD-012 | Pending |
+| FR-STD-032 | §5.3 | T013 | VER-STD-013 | Pending |
+| FR-STD-040 | §6.1 | T014,T017 | VER-STD-014,045 | Pending |
+| FR-STD-041 | §6.2 | T014 | VER-STD-015 | Pending |
+| FR-STD-042 | §6.3 | T018 | VER-STD-016,017,018 | Pending |
+| FR-STD-043 | §6.1,§6.3 | T017,T018 | VER-STD-019 | Pending |
+| FR-STD-044 | §6.4 | T018 | VER-STD-019 | Pending |
+| FR-STD-050 | §7.1 | T024 | VER-STD-060 | Pending |
+| FR-STD-051 | §7.2,§7.3 | T025 | VER-STD-061 | Pending |
+| FR-STD-052 | §7.4 | T026 | VER-STD-062 | Pending |
+| FR-STD-053 | §7.4 | T026 | VER-STD-062 | Pending |
+| FR-STD-060 | §8.1 | T015,T016,T017,T019 | VER-STD-048,066 | Pending |
+| FR-STD-061 | §8.2 | T016,T017 | VER-STD-040..047 | Pending |
+| FR-STD-062 | §8.2 | T019 | VER-STD-047 | Pending |
+| FR-STD-063 | §8.3 | T020 | VER-STD-063 | Pending |
+| FR-STD-064 | §8.3,§14 | T020 | VER-STD-067 | Pending |
+| FR-STD-070 | §9 | T021 | VER-STD-050,051,058 | Pending |
+| FR-STD-071 | §9 | T021 | VER-STD-052,057 | Pending |
+| FR-STD-072 | §9 | T022 | VER-STD-053,054,056 | Pending |
+| FR-STD-073 | §9 | T023 | VER-STD-055,059 | Pending |
+| FR-STD-080 | §16 | T028,T029 | VER-STD-064 | Pending |
+| FR-STD-081 | §16 | T028,T031 | VER-STD-064 | Pending |
+| FR-STD-090 | §16 | T031 | 人工确认（PR 链接/未合并） | Pending |
+
+### 5.2 NFR → 设计 → 任务 → 验证
+
+| 需求 | 设计章节 | 任务 | 验证用例 | 状态 |
+| --- | --- | --- | --- | --- |
+| NFR-STD-001（零第三方依赖） | §15 | T015,T016,T017,T019,T021,T022,T023 | VER-STD-048,060 | Pending |
+| NFR-STD-002（PS 5.1 与 7+） | §2.5,§8.3 | T002,T015,T020 | VER-STD-066 | Pending |
+| NFR-STD-003（确定性） | §2.5 | T002,T015 | VER-STD-004 | Pending |
+| NFR-STD-004（≤180 s） | §12 | T030 | VER-STD-065 | Pending |
+| NFR-STD-005（可读性/中英规范） | — | T010 | VER-STD-048 | Pending |
+| NFR-STD-006（离线） | §4.4 | T027 | VER-STD-023 | Pending |
+
+### 5.3 EDGE → 设计 → 任务 → 验证
+
+| 边界 | 设计章节 | 任务 | 验证用例 | 状态 |
+| --- | --- | --- | --- | --- |
+| EDGE-STD-001（审批缺失） | §2.4 | T003 | VER-STD-006 | Pending |
+| EDGE-STD-002（批准后改设计） | §2.2,§3.3 | T002,T003 | VER-STD-002 | Pending |
+| EDGE-STD-003（状态更新不失效） | §2.2 | T002 | VER-STD-003 | Pending |
+| EDGE-STD-004（记录结构非法） | §2.1 | T003 | VER-STD-007 | Pending |
+| EDGE-STD-005（任务依赖成环） | §8.2 | T017 | VER-STD-044 | Pending |
+| EDGE-STD-006（非法状态跳转） | §6.1 | T014,T017 | VER-STD-045 | Pending |
+| EDGE-STD-007（危险目标路径） | §9 | T021 | VER-STD-050 | Pending |
+| EDGE-STD-008（Junction/Symlink） | §9 | T021 | VER-STD-051 | Pending |
+| EDGE-STD-009（ReportPath 冲突） | §9 | T022 | VER-STD-053 | Pending |
+| EDGE-STD-010（Unicode/空格路径） | §9 | T023 | VER-STD-058 | Pending |
+| EDGE-STD-011（模板缺失预检） | §9 | T021 | VER-STD-052 | Pending |
+| EDGE-STD-012（换档位二次初始化） | §9 | T023 | VER-STD-055 | Pending |
+| EDGE-STD-013（移动+离线） | §4.4,§7.4 | T026,T027 | VER-STD-023,062 | Pending |
+| EDGE-STD-014（CSV 覆盖已存在文件） | §7.2 | T025 | VER-STD-061 | Pending |
+| EDGE-STD-015（nx=3 最小网格） | §7.2 | T025 | VER-STD-061 | Pending |
+
+### 5.4 反向检查（无孤儿）
+
+- 孤儿任务：0（31 任务全部挂 FR/NFR；T029→FR-080、T030→NFR-004、T031→FR-081/090）。
+- 孤儿验证：0（VER-STD-001..067 全部映射到需求或 NFR/EDGE）。
+- 无断链：每个 `Pending` 行的四列均非空。
 
 ## 6. 未覆盖项与已知限制（计划期预登记）
 

@@ -120,7 +120,7 @@
 
 | 维度 | 评估 |
 | --- | --- |
-| 工作量 | 24 个任务，约 6–8 人日（含测试） |
+| 工作量 | 31 个任务，约 6–8 人日（含测试） |
 | 风险 | 模板破坏性变更导致旧项目无法直接复用；用迁移文档 + 版本标记缓解 |
 | 技术债 | 新增：审批只证明内容一致、不证明身份（明确声明，不掩饰）；CI 仅 Windows |
 | ADR | 需要：`ADR-0001-approval-record-and-hash-scope`、`ADR-0002-lifecycle-a4-a5-split`、`ADR-0003-minimal-profile-self-contained` |

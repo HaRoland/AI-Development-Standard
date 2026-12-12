@@ -102,9 +102,10 @@
 | ID | 需求描述 | 优先级 |
 | --- | --- | --- |
 | `FR-STD-040` | 标准 **MUST** 定义六种状态 `Todo` / `InProgress` / `Blocked` / `Done` / `Verified` / `Cancelled` 的进入条件、退出条件、执行角色与异常处理；**MUST** 定义合法转换集合。 | P1 |
-| `FR-STD-041` | G2 门禁 **MUST** 与状态机一致：G2 是 `Done` 的前置，而不是要求"提前 Done"；`Verified` **MUST** 由预批准的自动化门禁（仅限非关键任务）或人工验收授予；**MUST NOT** 由 Agent 自行授予。 | P1 |
-| `FR-STD-042` | 下游任务依赖 **MUST** 只在上游 `Verified` 后解除阻塞；`Done` 但未 `Verified` **MUST** 仍视为阻塞。 | P1 |
-| `FR-STD-043` | 执行中断后 **MUST** 能从持久化状态（`tasks.md` §3 状态表 + §4 日志最后事件）恢复，且 **MUST** 能判断"下一步是什么"；重复执行已完成任务 **MUST NOT** 无条件重做（需显式 `-Redo` 或状态回退并记录）。 | P2 |
+| `FR-STD-041` | G2 门禁 **MUST** 与状态机一致：G2 是任务进入 `Done` 的前置条件与证据，**MUST NOT** 要求任务在实现未完成时提前标记 `Done`；任务状态表 **MUST** 可被脚本按合法转换集校验。 | P1 |
+| `FR-STD-042` | `Verified` **MUST** 由预先批准的自动化门禁（`-VerifyTask`，仅非关键任务）或人工验收授予；**MUST NOT** 由 Agent 自行授予。**关键任务的判定标准与清单 MUST 在 A3 批准时确定**，Agent **MUST NOT** 自行增删或修改关键任务标记。 | P1 |
+| `FR-STD-043` | 下游任务依赖 **MUST** 只在上游 `Verified` 后解除阻塞；`Done` 但未 `Verified` **MUST** 仍视为阻塞。 | P1 |
+| `FR-STD-044` | 执行中断后 **MUST** 能从持久化状态（状态表 + 日志最后事件）恢复并确定下一步；重复执行已完成任务 **MUST NOT** 无条件重做（需显式 `-RedoTask` 或显式状态回退并记录）。 | P2 |
 
 ### 4.6 示例工程（修订六）
 
@@ -119,28 +120,31 @@
 
 | ID | 需求描述 | 优先级 |
 | --- | --- | --- |
-| `FR-STD-060` | 系统 **MUST** 提供 `validate-project.ps1`（项目结构/引用/模板/版本/审批/ID/追踪）、`validate-change.ps1`（变更一致性/依赖/状态转换/Delta 结构）、`check-approval.ps1`（审批）。三者 **MUST** 零第三方依赖、兼容 PowerShell 5.1 与 7+、退出码语义一致。 | P1 |
+| `FR-STD-060` | 系统 **MUST** 提供 `validate-project.ps1`（项目级）、`validate-change.ps1`（变更级）、`check-approval.ps1`（审批级）三个脚本；三者 **MUST** 零第三方依赖、兼容 PowerShell 5.1 与 7+、退出码语义一致（`0` 通过 / `1` 存在错误 / `2` 用法或解析错误；`-VerifyTask` 测试未通过时为 `3`）。各自的检查项范围见 `FR-STD-061`。 | P1 |
 | `FR-STD-061` | 校验 **MUST** 至少覆盖：项目结构、引用路径、必需模板、规范版本一致性、审批记录与内容一致性、需求 ID 唯一性、需求↔任务↔验证引用完整性、任务依赖 DAG 与循环检测、合法状态转换、Delta Spec 基本结构、生成项目实际可用性。 | P1 |
 | `FR-STD-062` | 校验 **MUST** 限定为机械可判定项；**MUST NOT** 用关键词搜索冒充"技术方案合理性审查"；语义审查仍由 G1/G4 人工门禁负责，且脚本输出 **MUST** 明确这一点。 | P1 |
-| `FR-STD-063` | 仓库 **MUST** 提供 `.github/workflows/validate-standard.yml`，在 `push` 与 `pull_request` 上执行：标准仓库校验、初始化行为测试（三档 × Pi 开关）、生成项目校验、示例工程测试；矩阵 **MUST** 覆盖 Windows PowerShell 5.1 与 PowerShell 7；权限 **MUST** 最小化（`contents: read`），**MUST NOT** 使用密钥或上传敏感文件。 | P1 |
+| `FR-STD-063` | 仓库 **MUST** 提供 `.github/workflows/validate-standard.yml`，在 `push` 与 `pull_request` 上执行：标准仓库校验、初始化行为测试（三档 × Pi 开关）、生成项目校验、示例工程测试；**MUST** 在 Windows PowerShell 5.1 与 PowerShell 7 两个执行环境中各跑一遍。 | P1 |
+| `FR-STD-064` | CI **MUST** 采用最小权限（仅 `contents: read`），**MUST NOT** 声明或使用任何 secrets/凭据，**MUST NOT** 上传构建产物或本地文件为 artifact，**MUST NOT** 修改仓库设置、分支保护，**MUST NOT** 具备向远端推送代码的能力。 | P1 |
 
 ### 4.8 初始化脚本健壮性（修订八）
 
 | ID | 需求描述 | 优先级 |
 | --- | --- | --- |
 | `FR-STD-070` | 初始化 **MUST** 校验目标路径合法性（非法字符、盘符根、仓库内部、非目录、已存在文件），并 **MUST** 防护符号链接/Junction 导致的越界写入：解析后的写入路径 **MUST** 始终位于目标根之下；检测到重解析点 **MUST** 拒绝或要求显式开关。 | P1 |
-| `FR-STD-071` | 初始化 **MUST** 在写盘前预检标准仓库完整性（版本、必需模板、清单哈希）；JSON **MUST** 用序列化器生成；`ReportPath` 已存在时 **MUST** 默认失败（除非显式 `-ForceReport`）；自动与显式 `ProjectId` **MUST** 使用同一规则。 | P1 |
-| `FR-STD-072` | 重复初始化 **MUST** 不覆盖人工内容；档位或 Pi 适配变化时 **MUST** 报告差异（新增/缺失/不适用），**MUST NOT** 静默删除文件；失败时 **MUST** 报告失败阶段、路径、原因与已完成项。 | P1 |
-| `FR-STD-073` | 初始化 **MUST NOT** 混用不同版本的标准文件；若标准仓库版本与清单不一致 **MUST** 拒绝执行并说明。 | P2 |
+| `FR-STD-071` | 初始化 **MUST** 在写盘前预检标准仓库完整性（`VERSION` 格式、必需模板清单、`standard-manifest.json` 文件哈希）；当标准仓库版本与目标项目已记录的 `standard_version` 不一致时 **MUST** 拒绝执行并说明迁移路径（除非显式 `-AllowVersionMismatch`）。 | P1 |
+| `FR-STD-072` | 初始化输入 **MUST** 安全处理：JSON **MUST** 由序列化器生成（禁止手拼字符串）；`ReportPath` 已存在时 **MUST** 默认失败（除非显式 `-ForceReport`）；自动推导与显式传入的 `ProjectId` **MUST** 使用同一规范化规则且不一致时报错。 | P1 |
+| `FR-STD-073` | 重复初始化 **MUST** 不覆盖人工内容；档位或 Pi 适配变化时 **MUST** 报告差异（新增/缺失/不适用）且 **MUST NOT** 静默删除文件；初始化失败时 **MUST** 报告失败阶段、路径、原因与已完成项。 | P1 |
 
-### 4.9 版本与迁移（修订十）
+### 4.9 版本与迁移（交付约束组：任务书 §10，非八项改进需求）
+
+> 说明：本组不属独立审查提出的八项改进，而是本次交付的版本管理要求，单独成组避免混淆。
 
 | ID | 需求描述 | 优先级 |
 | --- | --- | --- |
 | `FR-STD-080` | V1.1.0 **MUST** 提供 `VERSION`=1.1.0、`CHANGELOG.md` 条目、`MIGRATION-1.0.0-to-1.1.0.md`、受影响文件清单、兼容性说明、`SOURCES.md` 更新记录。 | P1 |
 | `FR-STD-081` | **MUST** 保留 V1.0.0 的全部 Git 历史与已归档文件；**MUST NOT** 删除或重写既有历史；**MUST NOT** 添加开源许可证。 | P1 |
 
-### 4.10 交付方式
+### 4.10 交付方式（交付约束组：任务书 §11，非八项改进需求）
 
 | ID | 需求描述 | 优先级 |
 | --- | --- | --- |
@@ -211,11 +215,13 @@
 - `AC-STD-031`：GIVEN 未批准变更，WHEN Agent 尝试修改业务代码，THEN 被阻止并输出待批准清单。
 - `AC-STD-032`：GIVEN 需求缺少异常行为定义，WHEN Agent 实现，THEN 必须停止并进入澄清。
 
-### 任务状态（FR-STD-040..043）
+### 任务状态（FR-STD-040..044）
 
-- `AC-STD-040`：GIVEN 任务从 `Todo`，WHEN 直接标 `Verified`，THEN `validate-change.ps1` 报非法转换。
-- `AC-STD-041`：GIVEN 任务 `Done` 但上游/自身未 `Verified`，WHEN 校验依赖，THEN 下游仍为阻塞。
-- `AC-STD-042`：GIVEN 中断后重新进入，WHEN 读取状态表与日志，THEN 能确定下一步且不重复执行已完成任务。
+- `AC-STD-040`（FR-STD-040）：GIVEN 任务从 `Todo`，WHEN 直接标 `Verified`，THEN `validate-change.ps1` 报非法转换。
+- `AC-STD-041`（FR-STD-043）：GIVEN 任务 `Done` 但上游/自身未 `Verified`，WHEN 校验依赖，THEN 下游仍为阻塞。
+- `AC-STD-042`（FR-STD-044）：GIVEN 中断后重新进入，WHEN 读取状态表与日志，THEN 能确定下一步且不重复执行已完成任务。
+- `AC-STD-043`（FR-STD-041）：GIVEN 修订后的 G2 门禁与状态机，WHEN 对照检查，THEN G2 定义为 `Done` 的前置条件，无"提前 Done"矛盾。
+- `AC-STD-044`（FR-STD-042）：GIVEN 非关键任务，WHEN `-VerifyTask` 真实执行批准的验证命令且退出码 0，THEN 状态变为 `Verified` 并留存证据；GIVEN 关键任务，WHEN 同样操作，THEN 拒绝授予并要求人工验收；GIVEN 任何任务，WHEN Agent 试图直接写 `Verified`，THEN 校验失败。
 
 ### 示例（FR-STD-050..053）
 
@@ -223,17 +229,19 @@
 - `AC-STD-051`：GIVEN 干净检出，WHEN 运行全量测试，THEN 新增边界用例通过，数量与结果本次实测记录。
 - `AC-STD-052`：GIVEN 示例宪法与 CSV 接口文档，WHEN 对照，THEN 版本策略表述一致。
 
-### 自动化与 CI（FR-STD-060..063）
+### 自动化与 CI（FR-STD-060..064）
 
 - `AC-STD-060`：GIVEN 标准仓库，WHEN 运行三个脚本，THEN 各自退出码符合定义，且无第三方依赖。
 - `AC-STD-061`：GIVEN 人为构造 11 类缺陷（ID 重复、追踪断链、环依赖、非法状态、Delta 结构错误等），WHEN 校验，THEN 每类均被捕获（负向测试）。
-- `AC-STD-062`：GIVEN 推送分支，WHEN GitHub Actions 运行，THEN 两个 PowerShell 版本均绿；日志中无敏感信息。
+- `AC-STD-062`（FR-STD-063）：GIVEN 推送分支，WHEN GitHub Actions 运行，THEN 两个 PowerShell 执行环境均绿；日志中无敏感信息。
+- `AC-STD-063`（FR-STD-063）：GIVEN workflow 文件，WHEN 检查触发与步骤，THEN 含 push/pull_request 触发与四类测试步骤（标准校验/初始化行为/生成项目/示例）。
+- `AC-STD-064`（FR-STD-064）：GIVEN workflow 文件，WHEN 检查权限与凭据，THEN 仅 `contents: read`、无 secrets、无 artifact 上传、无推送能力。
 
 ### 初始化（FR-STD-070..073）
 
-- `AC-STD-070`：GIVEN 目标为已存在文件、盘符根、仓库内部、Junction，WHEN 初始化，THEN 拒绝且给出原因，未写入任何文件。
-- `AC-STD-071`：GIVEN `ReportPath` 已存在，WHEN 初始化，THEN 失败；加 `-ForceReport` 才覆盖。
-- `AC-STD-072`：GIVEN 已初始化项目，WHEN 用不同档位再次初始化，THEN 不删除文件并报告差异。
+- `AC-STD-070`（FR-STD-070）：GIVEN 目标为已存在文件、盘符根、仓库内部、Junction，WHEN 初始化，THEN 拒绝且给出原因，未写入任何文件。
+- `AC-STD-071`（FR-STD-072）：GIVEN `ReportPath` 已存在，WHEN 初始化，THEN 失败；加 `-ForceReport` 才覆盖。
+- `AC-STD-072`（FR-STD-073）：GIVEN 已初始化项目，WHEN 用不同档位再次初始化，THEN 不删除文件并报告差异。
 
 ### 版本（FR-STD-080..081）
 
@@ -249,23 +257,52 @@
 | 假设 | 审批人由项目负责人手工填写 `approvals.json` | 信任边界 | 已在文档声明局限 |
 | 假设 | 项目内测试命令可由人工在 G2 记录 | Verified 证据 | 关键任务强制人工验收 |
 
-## 10. 未决问题
+## 10. 澄清问题状态
 
-| 问题 ID | 问题 | 影响 | 状态 |
-| --- | --- | --- | --- |
-| `Q-001` | 审批记录用 JSON 还是 YAML | 解析复杂度/依赖 | 见 `clarification.md`（建议 JSON） |
-| `Q-002` | 哈希范围用标记还是固定章节 | 模板破坏性 | 见 `clarification.md`（建议标记） |
-| `Q-003` | `Verified` 自动化门禁由谁执行 | 状态可信度 | 见 `clarification.md`（建议显式 `-VerifyTask`） |
-| `Q-004` | minimal 是否保留 workflows | 档位复杂度 | 见 `clarification.md`（建议不保留，提供轻量流程） |
+### 10.1 已决（2026-12-13 审查指示；待 A1 签署后随需求正式生效）
 
-> 上述 4 项在 `clarification.md` 给出建议与代价，等待 A1 决策后回写。**本文件不将其视为已定。**
+| 问题 | 决定 | 落地位置 |
+| --- | --- | --- |
+| `Q-001` | 采用 JSON 审批记录，明确 Schema 版本（`approval-record/v1`） | `design.md` §2.1 |
+| `Q-002` | 采用 approval-scope 标记 + SHA-256；无标记回退整文件哈希并警告；标记重复或格式错误判定为 `INVALID` | `design.md` §2.2、§2.5 |
+| `Q-003` | 普通任务用显式 `-VerifyTask` 授予 `Verified`；关键任务人工验收；**关键任务判定标准与清单在 A3 批准时确定，Agent 不得自定** | `design.md` §6.3、`tasks.md` §4 关键任务表 |
+| `Q-004` | 采用自包含轻量 minimal，明确支持与不支持范围 | `design.md` §4.5 |
+
+### 10.2 待 A1 决策（详见 `clarification.md` S-001..S-006）
+
+| 编号 | 主题 | 推荐 |
+| --- | --- | --- |
+| `S-001` | A4 签署人 | 项目负责人（唯一） |
+| `S-002` | A5 签署人 | 项目负责人（ChatGPT 论证记录可选） |
+| `S-003` | 审批时间格式 | ISO 8601 含时区 |
+| `S-004` | 模拟审批标记 | `simulated=true` + `notes` 必填 |
+| `S-005` | `standard_commit` 取值 | 可得则记 sha，否则 `unknown` |
+| `S-006` | 旧项目兼容策略 | 新校验器给迁移提示（`-AllowLegacy`）而非直接失败 |
+
+> **本文件当前状态：Draft（A1 未签署）。** 上述决定在 A1 签署前不构成已批准需求。
 
 ## 11. 需求变更记录
 
 | 日期 | 变更 | 原因 | 影响 |
 | --- | --- | --- | --- |
 | 2026-12-12 | 初稿 | 独立审查 V1.0.0 | — |
+| 2026-12-13 | r2：FR-STD-060 收紧措辞；063 拆出 064（CI 安全）；041 拆出 042 并新增 044；071/072/073 重新分工；AC-043/044/063/064 新增；4.9/4.10 标为交付约束组；新增 §13 FR 自查 | 第二轮审查要求（审查意见 4、5、6、7） | 需求数 35→37，AC 27→31；追踪矩阵同步更新 |
 
 ## 12. 审批（A1）
 
 本变更的审批记录在 `approvals.json`，当前为空（未批准）。本文件不再手工维护签字表。
+
+## 13. FR 自查记录（第二轮审查 §二.4 的答复）
+
+自查范围：`FR-STD-001..090` 全部需求（35→37 条，含拆分后新增 064、044）。
+
+| 检查项 | 结论 | 处置 |
+| --- | --- | --- |
+| 重复 | 未发现语义重复。`FR-STD-012` 与 `010/011` 相关但为反回归细则（归档/G5 互不引用），保留并标注"细则"。`060` 与 `061` 原有覆盖范围重叠 → `060` 收紧为"脚本存在性+兼容性+退出码"，覆盖清单仅存于 `061`。 | 已修 |
+| 过度合并（一条多关注点） | 3 处：`063`（执行范围+权限安全）→ 拆出 `064`；`041`（G2 一致+Verified 授予）→ 拆为 `041`（G2）+ `042`（授予），原 `042/043` 顺延为 `043/044`；`071`（预检+JSON+ReportPath+ProjectId 四件事）→ 重新分配为 `071`（预检+版本一致）、`072`（输入与序列化安全）、`073`（幂等+档位差异+失败报告），原 `073` 版本混用并入 `071`。 | 已修 |
+| 过度拆分 | 未发现碎裂需求；每条均对应可独立验收的工程能力。 |
+| 不可验证 | 逐条比对 AC 覆盖：`FR-STD-030`（矩阵一致）→ 结构比对；`FR-STD-053`（历史不篡改）→ `git diff main..HEAD` 机械可查；其余均有脚本/测试断言。补充 `AC-STD-043/044/063/064` 覆盖新增/收窄的 FR。 | 已修 |
+| 超出八项改进范围 | `FR-STD-080/081`（版本管理）与 `FR-STD-090`（Git 交付）不属八项改进，但为任务书 §10/§11 的明确要求 → 保留并单列为"交付约束组"（§4.9、§4.10），不计入八项改进统计。 | 已标注 |
+| NFR/EDGE 可追溯 | 6 条 NFR、15 条 EDGE 均映射到设计章节/任务/VER，见 `verification.md` §5 扩展矩阵。 | 已补 |
+
+自查后计数：FR 37、NFR 6、EDGE 15、AC 31、VER 54。
