@@ -1,0 +1,456 @@
+# 技术设计：V1.1.0 工程可靠性改进
+
+> 变更：`CHG-20261212-001-v110-engineering-reliability` ｜ 前置：`requirements.md`（A1 待批）
+> 状态：`Draft` ｜ 决策人：项目负责人 + ChatGPT ｜ 起草：Piagent ｜ 日期：2026-12-12
+
+---
+
+## 1. 设计目标与约束
+
+| 项 | 内容 |
+| --- | --- |
+| 对应需求 | `FR-STD-001..090`、`NFR-STD-001..006` |
+| 目标 | 让审批、生命周期、档位、状态机、校验全部**可机械验证**；文档零冲突 |
+| 约束 | 零第三方依赖；PS 5.1 与 7+ 双兼容；保留 V1.0.0 历史；不改治理原则 |
+| 明确不做 | 数字签名/SSO、非 Windows CI、新 profile、重写历史 |
+
+## 2. 方案比较（修订一：审批）
+
+| 方案 | 做法 | 优点 | 缺点 | 结论 |
+| --- | --- | --- | --- | --- |
+| A | JSON 记录 + 标记范围 + SHA-256 | 内置解析、确定性、范围可控 | 人写 JSON 需谨慎 | **选定** |
+| B | YAML | 人写友好 | 无内置解析，需依赖或手写 | 否决 |
+| C | Git 签名 | 强身份 | 需 GPG/SSH 配置，仍不表达阶段依赖 | 否决（可叠加） |
+| D | Markdown 表格 | 单文件 | 解析脆弱 | 否决 |
+
+### 2.1 `approvals.json` 结构（schema `approval-record/v1`）
+
+```json
+{
+  "schema": "approval-record/v1",
+  "change_id": "CHG-20261212-001-v110-engineering-reliability",
+  "baseline_commit": "e5b1f6f753917b6f305d4018fe6a1ab328255525",
+  "approvals": [
+    {
+      "stage": "A1",
+      "approver": "项目负责人",
+      "approved_at": "2026-12-13T10:00:00+08:00",
+      "target": ["changes/<ID>/requirements.md", "changes/<ID>/specs/<cap>/spec.md"],
+      "content_version": "req-2026-12-13-r1",
+      "content_sha256": "…64 hex…",
+      "depends_on": [],
+      "simulated": false,
+      "notes": ""
+    }
+  ],
+  "history": []
+}
+```
+
+字段语义：
+
+| 字段 | 必填 | 规则 |
+| --- | --- | --- |
+| `stage` | 是 | 枚举 `A0/A1/A2/A3/A4/A5`，**只增不改** |
+| `approver` | 是 | 人工姓名；**禁止**写 `Piagent`/`Agent`（脚本校验拒绝） |
+| `approved_at` | 是 | ISO 8601 带时区；非合法日期 → 结构错误 |
+| `target` | 是 | 被批准对象路径（相对仓库根），必须存在 |
+| `content_version` | 是 | 人工可读版本标识（如 `req-2026-12-13-r1`） |
+| `content_sha256` | 是 | 哈希范围规范化后 SHA-256；64 位小写 hex |
+| `depends_on` | 是 | 依赖阶段数组（见 §2.3） |
+| `simulated` | 是 | `true` = 示例/演练，脚本输出警示，不得作为真实证明 |
+| `notes` | 否 | 模拟审批必填原因（`simulated=true` 时必填） |
+
+**追加语义**：同一阶段重新批准时，旧记录移入 `history[]`（含 `superseded_at`、`superseded_reason`），`approvals[]` 只保留当前有效记录。这样"批准后修改 → 重新批准"有审计链。
+
+### 2.2 哈希范围标记
+
+```text
+<!-- approval-scope:begin stage=A1 -->
+…需求正文（FR/NFR/AC/EDGE）…
+<!-- approval-scope:end stage=A1 -->
+```
+
+- 无标记时回退：对 `target` 中每个文件整文件哈希（规范化后），并在输出中给 `legacy` 警告。
+- **多区域**：同一阶段允许多对标记（如 `tasks.md` 的 §2 与 §4）；哈希对象为按出现顺序拼接的区域内容（每区域规范化后，以单个 `\n` 连接）。
+- 规范化（**不进哈希的内容**）：行尾空白、末尾空行差异、UTF-8 BOM；**进哈希的内容**：其余字节。
+- 规则：`A1` 覆盖需求；`A2` 覆盖设计（含数据模型/ADR）；`A3` **只**覆盖 `tasks.md` 中"任务定义"区（§2 总表 + §4 定义区），不覆盖 §3 状态、§5 日志、§6 决策、§7 阻塞；`A4` 覆盖 `verification.md` 结论区 + 追踪矩阵；`A5` 覆盖版本清单与发布记录。
+
+### 2.3 阶段依赖图
+
+```text
+A0 ──► A1 ──► A2 ──► A3 ──► G1 ──► 实现/G2 ──► G3 ──► G4 ──► A4 ──► 归档 ──► 版本冻结/构建/封装 ──► G5 ──► A5 ──► Release
+         │      │      │
+         └──────┴──────┴── 任一失效 → 下游全部标记 stale
+```
+
+`depends_on` 取值：`A1:[]`、`A2:[A1]`、`A3:[A1,A2]`、`A4:[A1,A2,A3]`、`A5:[G5]`（G5 不是审批阶段，脚本把 `G5` 视为"前置门禁已通过"的引用，校验时查 `verification` 结论）。
+
+**失效传播**：若 `A1` 哈希不匹配，则 `A2/A3/A4` 一律 `stale`；`A5` 若 `depends_on` 含 `A4` 且任一变更 A4 失效 → `stale`。脚本对每个阶段输出四态：`VALID / STALE / MISSING / INVALID`。
+
+### 2.4 `check-approval.ps1` 设计
+
+```text
+check-approval.ps1 -ChangeDir <path> [-Json] [-FailOnSimulated]
+  1) 读 approvals.json（不存在 → MISSING，退出码 2）
+  2) 结构校验：schema、枚举、日期、hex、approver 禁用词、simulated 时 notes 必填
+  3) 计算 target 的哈希范围，与记录比对
+  4) 传播失效，输出表格 + 退出码
+  5) 附带输出"信任边界"单行提示（哈希≠身份）
+退出码：0 全部有效 ｜ 1 存在 MISSING/STALE/INVALID ｜ 2 文件缺失/不可解析
+```
+
+**信任边界声明（必须出现在脚本输出与三处文档）**：
+
+```text
+注意：SHA-256 只证明"当前内容与批准时一致"，不证明批准人身份，不防伪造。
+     Agent 不得写入或修改审批记录。无外部强制机制（分支保护/签名/服务端校验）。
+```
+
+## 3. 生命周期统一（修订二）
+
+### 3.1 唯一时序（所有文件必须引用同一表述）
+
+| 序 | 节点 | 类型 | 产出证据 |
+| --- | --- | --- | --- |
+| 1 | A0 立项与宪法批准 | 审批 | `approvals.json` A0 |
+| 2 | A1 需求批准 | 审批 | A1 + Delta 草稿 |
+| 3 | A2 技术设计批准 | 审批 | A2 + ADR |
+| 4 | A3 任务定义批准 | 审批 | A3（定义区哈希） |
+| 5 | G1 编码前检查 | 门禁 | `quality/reports/G1-*.md` |
+| 6 | 代码实现 + G2 任务验证 | 门禁 | 任务状态 + G2 记录 |
+| 7 | G3 集成与回归 | 门禁 | G3 报告 |
+| 8 | G4 Spec 一致性 | 门禁 | G4 报告 |
+| 9 | A4 变更验收 | 审批 | A4 + 追踪矩阵结论 |
+| 10 | Delta 合并与归档 | 动作 | `specs/baseline` 更新 + `ARCHIVE.md` |
+| 11 | 版本冻结/构建/测试/封装 | 动作 | 交付物清单 + 哈希 |
+| 12 | G5 发布门禁 | 门禁 | G5 报告（基于冻结版本） |
+| 13 | A5 版本发布审批 | 审批 | A5 |
+| 14 | Release | 动作 | tag + CHANGELOG |
+
+### 3.2 关键改动点
+
+| 文件 | 旧 | 新 |
+| --- | --- | --- |
+| `README.md` §4.6 | A4="G3/G4/G5 全绿" | A4 变更验收（G3/G4），A5 版本发布（G5 之后） |
+| `changes/archive-guide.md` §1 | 归档要求 A4 且引用 G5 | 归档只要求 A4 + G2/G3/G4 |
+| `quality-gates/release-acceptance.md` | 要求"变更未归档"检查 | 明确 G5 只针对冻结版本，变更必须已归档 |
+| `workflows/feature-development.md` §5 | A4 对应 G5 | A4 对应 G3/G4，发布走 `release.md` 的 A5 |
+| `workflows/release.md` | 无 A5 | 增加 A5 节点与记录 |
+| `prompts/release.md` | 无 A5 | 增加 A5 检查与 `approvals.json` 写入指引 |
+| `changes/proposal-template.md` §9 | 手工表 | 指向 `approvals.json` |
+
+## 4. 生成项目路径与档位（修订三）
+
+### 4.1 映射表（初始化脚本与校验脚本共用，写入 `docs/PATH-MAP.md` 并内嵌于脚本数据）
+
+| 标准仓库 | 标准档 | full 档 | minimal 档 |
+| --- | --- | --- | --- |
+| `constitution/constitution-template.md` | `constitution.md` | 同 | 同 |
+| `knowledge/*-template.md` | 模板在 `templates/`，实例在 `knowledge/` | 同 | `knowledge/project-overview.md` 实例 |
+| `specs/*-template.md` | `templates/*-template.md` | 同 | `templates/`（仅 requirements/design/task/verification 4 个） |
+| `changes/{proposal,delta-spec}-template.md` | `templates/` | 同 | 同 |
+| `changes/archive-guide.md` | `templates/archive-guide.md` | 同 | `templates/archive-guide.md` |
+| `decisions/adr-template.md` | `templates/adr-template.md` | 同 | 不复制（`decisions/` 不生成） |
+| `agent-rules/*.md` | `agent-rules/` | `agent-rules/` | **不复制**（内联进 AGENTS） |
+| `quality-gates/*.md` | `quality/gates/` | 同 | `quality/gates/g1-lite.md`、`g2-lite.md` |
+| `workflows/*.md` | 不复制 | `workflows/` | 不复制（AGENTS 内联"轻量流程"） |
+| `prompts/*.md` | `.pi/prompts/`（仅 `-WithPiAdapter`） | 同 + `prompts/` 副本 | 仅 2 个（需求、实现） |
+| `profiles/*.md` | 不复制 | `profiles/` | 不复制 |
+| `scaffold/pi-skill/SKILL.md` | `.pi/skills/ai-sdd/SKILL.md` | 同 | 同（但仅当 `-WithPiAdapter`） |
+
+### 4.2 Prompt 能力清单 `scaffold/prompt-manifest.json`
+
+```json
+{
+  "schema": "prompt-manifest/v1",
+  "prompts": [
+    { "name": "requirements-analysis", "profiles": ["minimal","standard","full"], "requires": ["templates/requirements-template.md"] },
+    { "name": "implementation",        "profiles": ["minimal","standard","full"], "requires": ["templates/task-template.md", "quality/gates/"] },
+    { "name": "release",               "profiles": ["standard","full"],           "requires": ["quality/gates/release-acceptance.md"] },
+    { "name": "verification",          "profiles": ["minimal","standard","full"], "requires": ["templates/verification-template.md"] }
+  ]
+}
+```
+
+- `init-project.ps1` 按 `-Profile` 过滤后复制；`requires` 中任一缺失 → 跳过该 Prompt 并在报告中列为"不适用"。
+- `validate-project.ps1` 反向校验：项目内每个 Prompt 的 frontmatter `requires` 必须满足。
+
+### 4.3 标准清单与漂移
+
+`.ai-standard.json` 扩展：
+
+```json
+{
+  "standard_version": "1.1.0",
+  "standard_commit": "<sha 或 unknown>",
+  "profile": "standard",
+  "pi_adapter": false,
+  "prompt_profile": "standard",
+  "file_hashes": { "AGENTS.md": "sha256…", "constitution.md": "sha256…" },
+  "generated_files": [ … ]
+}
+```
+
+`validate-project.ps1`：受管文件哈希与清单比对 → `MATCH / DRIFTED / MISSING / EXTRA`，仅报告不修改。
+
+### 4.4 离线/移动
+
+- 生成项目**不引用**标准仓库绝对路径（脚本只在 `standard_root` 字段记录来源，供追溯）。
+- 项目内所有校验脚本复制到 `scripts/`（standard/full）或内联为 `validate-project.ps1`（minimal 也复制，因为它是自包含的）。
+- 测试：初始化 → 整目录移动 → 断网运行 `validate-project.ps1` 与示例测试。
+
+## 5. 阶段权限（修订四）
+
+### 5.1 权限矩阵（新文件 `agent-rules/stage-permissions.md`，其他文件只引用不复述）
+
+| 阶段动作 | 需要 A1 | 需要 A2 | 需要 A3 | G1 | 允许产物 |
+| --- | --- | --- | --- | --- | --- |
+| 只读代码调查 | 否 | 否 | 否 | 否 | 调查报告（只读） |
+| 需求澄清 | 否 | 否 | 否 | 否 | `clarification.md` 草稿 |
+| 技术研究/方案对比 | 否 | 否 | 否 | 否 | 方案对比草稿（**不实施**） |
+| 文档起草（需求/设计/任务草案） | 否 | 否 | 否 | 否 | Draft 状态文档 |
+| **正式业务代码修改** | **是** | **是** | **是** | **是** | 代码 + 测试 |
+| 原型/实验 | 授权 | 授权 | 授权 | 否（单独记录） | 独立目录/分支原型 |
+| 高影响变更（接口/依赖/算法/架构） | 是 | 是 | 是 | 是 | 需先停止申请 |
+| 归档/发布 | A4/A5 | — | — | G3/G4/G5 | 基线更新 / tag |
+
+### 5.2 原型授权记录（`changes/<ID>/prototype-authorization.md`，或 `approvals.json` 的 `stage:"PROTO"` 扩展——**不引入新阶段**，用独立文件 + `notes`）
+
+原型要求：
+
+1. 明确范围（允许碰的目录）、时限、隔离位置（`prototype/<slug>/` 或独立分支）；
+2. **禁止**被正式模块 import；**禁止**合入主线；**禁止**作为交付物；
+3. 结束时要么删除、要么升级为正式变更（走 A1–A3）；
+4. `validate-project.ps1` 检测 `prototype/` 下文件被正式代码引用 → 报错。
+
+### 5.3 语义未决不默认实现（`FR-STD-032`）
+
+- Prompt `implementation.md` 增加规则：若 Spec 未定义异常行为/默认值/边界语义，**停止**并写入 `clarification.md`，不写实现。
+- `checklist-template.md` 增加一行：无 `[待确认]` 且语义未决已闭环。
+- `ai-sdd` Skill 第二步改为**分阶段门禁**（只读不受阻）。
+
+## 6. 任务状态机（修订五）
+
+### 6.1 状态与转换
+
+```text
+Todo ──start──► InProgress ──complete──► Done ──verify──► Verified
+ │                  │                      │
+ │               block│                  fail│
+ │                  ▼                      ▼
+ │               Blocked ──resolve──► InProgress    (不通过 → 回 Done 或 InProgress，记录原因)
+ │
+ └──cancel──► Cancelled ◄──cancel── (任意非 Verified 状态)
+```
+
+| 状态 | 进入条件 | 退出条件 | 执行角色 | 异常处理 |
+| --- | --- | --- | --- | --- |
+| `Todo` | A3 通过、依赖未就绪或未开始 | 依赖全部 `Verified` 且开始执行 | Agent | 依赖缺失保持 Todo |
+| `InProgress` | 依赖 `Verified`、已声明改动范围 | 实现完成、自测通过（`Done`）或阻塞 | Agent | 超时无进展 → `Blocked` |
+| `Blocked` | 依赖未 `Verified`、审批缺失、环境缺失、超 15 分钟无进展 | 阻塞原因解除 | Agent 报告，负责人解阻 | 记录原因与等待方 |
+| `Done` | 实现完成 + 自测通过 + 范围符合 | 通过 G2 验证 | Agent | G2 失败 → 回 `InProgress` |
+| `Verified` | G2（自动化预批准门禁）或人工验收 | — | 门禁脚本/负责人；**Agent 不得自授** | 关键任务必须人工 |
+| `Cancelled` | 负责人批准取消 | — | 负责人 | 需 `notes` 说明 |
+
+**合法转换集合**（校验器用）：
+
+```text
+Todo→InProgress, Todo→Cancelled
+InProgress→Blocked, InProgress→Done, InProgress→Cancelled
+Blocked→InProgress, Blocked→Cancelled
+Done→InProgress (G2 失败回退), Done→Verified, Done→Cancelled
+Verified→ (终态，除负责人显式回退 Done)
+Cancelled→ (终态)
+```
+
+### 6.2 消除 G2 矛盾
+
+- 旧：G2 是"`InProgress` 改为 `Done` 之前"的检查，但记录区又要求"任务完成时"。
+- 新：**G2 = `Done` 的进入条件**：实现 + 自测通过 → 过 G2 → 才写 `Done`；G2 报告是 `Done` 的证据。
+- `Verified` 在 G2 之后由 `-VerifyTask`（自动化，非关键）或人工授予；未 `Verified` 时下游仍 `Blocked`。
+
+### 6.3 恢复与幂等
+
+- 持久化：`tasks.md` §3 状态表（含 `updated_at`、`verified_by`）+ §5 日志最后 3 条事件。
+- 恢复：读状态表 → `Verified/Done` 的任务跳过并输出"已存在结果，未重做"；`InProgress` → 读日志判断"最后动作"并提示继续。
+- 幂等：`-RedoTask T###` 显式才重做；否则 `validate-change.ps1 -CheckIdempotence` 报"任务已完成，重复执行将被跳过"。
+
+## 7. 示例工程（修订六）
+
+1. **审批标注**：示例 `approvals.json` 全部 `"simulated": true`，`notes` 写"示例演示，非真实审批"；`ARCHIVE.md` 顶部加警示块。
+2. **边界测试补充**：CSV 覆盖已存在文件（写两次，断言内容被替换）、`nx=3` 最小网格（表头+3 行、边界 0、可求解）、`nx=2` 仍拒绝。
+3. **宪法与 CSV 版本一致性**：宪法 §6 改为"数据文件带版本字段，或在接口文档中固定格式版本（CSV 用 `csv-export/v1` 记录于 `knowledge/interfaces/csv-export.md` 并在文件首行注释可选）"；接口文档增加版本策略表。
+4. **干净重跑证据**：`git worktree`/新 clone 到临时目录 → 运行全量测试 + 参考算例 + 性能命令，结果写入 `quality/reports/REVISION-v1.1.0-replay.md`；**不修改**历史 `verification.md`。
+5. **性能**：新跑一条 `python -m timeit` 或脚本测 `nx=1001`，记录命令与本次数值。
+
+## 8. 自动化门禁（修订七）
+
+### 8.1 三个脚本
+
+| 脚本 | 职责 | 退出码 |
+| --- | --- | --- |
+| `validate-project.ps1` | 结构、引用路径、必需模板、版本一致性、审批存在性、ID 唯一性、追踪完整性、受管文件漂移、Prompt 依赖 | 0 通过 / 1 有错误 / 2 用法错误 |
+| `validate-change.ps1` | 变更内：FR↔AC↔VER↔T 引用、任务依赖 DAG/环、状态转换合法性、Delta 结构、审批绑定 | 同上；`-VerifyTask` 时 3=测试未通过 |
+| `check-approval.ps1` | 审批记录 | 0 有效 / 1 有失效 / 2 缺失不可解析 |
+
+共用逻辑抽到 `scripts/lib/standard-lib.ps1`（点号引入），三脚本 + `validate-standard.ps1` + `init-project.ps1` 共用：哈希规范化、路径解析、JSON 读写、表格输出、退出码。**仍为零第三方依赖。**
+
+### 8.2 覆盖清单（对 `FR-STD-061` 逐条映射）
+
+| 要求 | 实现位置 |
+| --- | --- |
+| 项目结构 | `validate-project.ps1 -CheckStructure`（必需目录/文件清单） |
+| 引用路径 | `-CheckLinks`（相对链接、`requires` 依赖） |
+| 必需模板 | `-CheckTemplates` |
+| 规范版本一致性 | `-CheckVersion`（`VERSION` ↔ `CHANGELOG` ↔ `.ai-standard.json` ↔ `templates/` 头部） |
+| 审批与内容一致 | 调用 `check-approval.ps1` |
+| 需求 ID 唯一 | `-CheckIds`（FR/NFR/AC/EDGE/VER/T 全局与变更内唯一） |
+| 追踪完整性 | `-CheckTrace`（FR→AC→T→VER 无断链、无孤儿） |
+| 任务依赖与环 | `validate-change.ps1 -CheckDag`（Kahn 拓扑 + 环路径） |
+| 合法状态转换 | `validate-change.ps1 -CheckStates`（对照 §6.1 集合） |
+| Delta 结构 | `validate-change.ps1 -CheckDelta`（ADDED/MODIFIED/REMOVED 段、ID 与 requirements 一致） |
+| 生成项目可用 | `-CheckUsable`（引用可解析 + Prompt 依赖 + 清单哈希） |
+
+**明确不做**：用关键词匹配判断"方案是否合理"；脚本输出固定声明"语义审查由 G1/G4 人工门禁负责"。
+
+### 8.3 GitHub Actions `.github/workflows/validate-standard.yml`
+
+```yaml
+name: validate-standard
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  windows-ps51:            # Windows PowerShell 5.1
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: standard validation + init behaviour + example tests (PS 5.1)
+        shell: powershell
+        run: ./scripts/ci-validate.ps1 -PowerShellHost powershell
+  windows-ps7:             # PowerShell 7
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: standard validation + init behaviour + example tests (PS 7)
+        shell: pwsh
+        run: ./scripts/ci-validate.ps1 -PowerShellHost pwsh
+```
+
+> 两个显式 job 而非矩阵：表达式写法会被本仓库的占位符校验器误判，且显式 job 更易读。
+
+- `scripts/ci-validate.ps1`：串起 `validate-standard.ps1` → 6 组初始化 → `validate-project.ps1` → 示例全量测试。
+- 不使用 secrets；`permissions: contents: read`；不上传 artifact（避免敏感文件外传）；不修改仓库设置。
+
+## 9. 初始化健壮性（修订八）
+
+| 项 | 设计 |
+| --- | --- |
+| 路径合法性 | 拒绝：盘符根、仓库内部（除 `-AllowNestedTarget`）、已存在非目录、非法字符、长度超限 |
+| 越界写入 | 解析 `Get-Item` 的 `LinkType`；`Junction/Symlink` 目标在根外 → 默认拒绝；`-AllowReparsePoints` 才继续并警告；每个写入前 `Resolve-Path` 校验仍在根内 |
+| 标准仓库预检 | `Assert-StandardIntegrity`：`VERSION` 格式、必需模板清单、（新增）`standard-manifest.json` 中文件哈希匹配 |
+| ReportPath | 已存在 → 失败（`-ForceReport` 才覆盖，报告中记 `overwritten: true`） |
+| JSON | 统一 `ConvertTo-Json -Depth 8`，禁手写字符串拼接 |
+| ProjectId | 自动与显式共用 `Normalize-ProjectId`（大写、`[A-Z0-9]`、首字母、2–8 位），不一致时报错 |
+| 重复初始化 | 已有文件跳过 + 报告；档位变化 → `Compare-Profile` 报告新增/缺失/不适用，不删文件 |
+| 失败报告 | `try/catch` 分阶段（参数/预检/计划/写入/元数据），报告 `failed_stage`、`path`、`reason`、已完成项；部分写入 → 列出已创建文件供清理 |
+| 版本混用 | `.ai-standard.json` 的 `standard_version` 与当前脚本读到的 `VERSION` 不一致 → 拒绝并提示迁移，除非 `-AllowVersionMismatch` |
+
+## 10. 数据结构与接口
+
+### 10.1 新增脚本接口
+
+```powershell
+check-approval.ps1   -ChangeDir <path> [-Json] [-FailOnSimulated]
+validate-project.ps1 -ProjectRoot <path> [-CheckStructure] [-CheckLinks] [-CheckTemplates]
+                      [-CheckVersion] [-CheckIds] [-CheckTrace] [-CheckUsable] [-All] [-Json]
+validate-change.ps1  -ChangeDir <path> [-CheckDelta] [-CheckDag] [-CheckStates] [-CheckTrace] [-All]
+                      [-VerifyTask <T###>] [-TestCommand <cmd>] [-Apply] [-Json]
+init-project.ps1     …新增 [-ForceReport] [-AllowReparsePoints] [-AllowVersionMismatch]
+ci-validate.ps1      -PowerShellHost <powershell|pwsh>
+```
+
+### 10.2 共用库 `scripts/lib/standard-lib.ps1`
+
+| 函数 | 语义 |
+| --- | --- |
+| `Get-NormalizedText` | 去 BOM、CRLF→LF、去行尾空白、末尾单换行 |
+| `Get-ContentSha256` | 规范化后 SHA-256（小写 hex） |
+| `Get-ApprovalScope` | 提取 `approval-scope` 标记内容；无标记回退整文件 |
+| `Read-JsonFile` / `Write-JsonFile` | 统一编码（UTF-8 无 BOM）与序列化 |
+| `Resolve-SafePath` | 拒绝越界与危险路径 |
+| `Resolve-ReparsePoint` | 检测 Junction/Symlink |
+| `New-ExitResult` | 统一 `{code, errors, warnings, summary}` |
+| `Format-ResultTable` | 表格输出（控制台/JSON 双模式） |
+
+## 11. 异常处理与降级
+
+| 场景 | 处理 |
+| --- | --- |
+| 脚本参数错误 | 退出码 2 + 用法提示 |
+| JSON 损坏 | 退出码 2 + 行号/解析错误摘要 |
+| 哈希不可计算（文件缺失） | 该阶段 `MISSING`，不抛异常 |
+| CI 中 PowerShell 5.1 缺 `ConvertFrom-Json` 深度问题 | 限制深度 ≤ 8；超出时报错而非静默截断 |
+| 初始化中途失败 | 报告阶段 + 已创建清单，退出码 1 |
+| 示例测试在 runner 上失败 | CI 红灯；**不**跳过或放宽断言 |
+
+## 12. 性能设计
+
+| 项 | 目标 | 手段 |
+| --- | --- | --- |
+| 标准仓库全量校验（含 6 次初始化） | ≤ 180 s/版本 | 初始化用最小+标准+full 各 1 次 + Pi 开关 2 次；并行度 1（PS 5.1 限制） |
+| 单次 `validate-project` | ≤ 15 s | 只读文件、单遍扫描 |
+| 示例测试 | ≤ 10 s | 现有 25+ 用例 |
+
+测量：`Measure-Command` 包裹，输出写入 `quality/reports/`。
+
+## 13. 测试方案
+
+| 层级 | 内容 | 用例 |
+| --- | --- | --- |
+| 单元（脚本函数） | 哈希规范化、范围提取、状态转换、DAG、ProjectId、路径安全 | `VER-STD-001..019` |
+| 行为（正向） | 审批有效、三档初始化、Pi 开关、状态恢复、示例全量 | `VER-STD-020..034` |
+| 行为（负向） | 审批缺失/哈希不匹配/下游过期/非法状态/环依赖/Delta 结构错/路径越界/ReportPath 冲突 | `VER-STD-040..055` |
+| 兼容 | v1.0 快照 `-AllowLegacy`、移动目录、断网 | `VER-STD-030..033` |
+| 双版本 | PS 5.1 与 7+ 跑全部脚本 | `VER-STD-062` |
+| CI | Actions 两个 job 绿 | `VER-STD-063` |
+
+测试组织：`tests/standard/`（PowerShell，自研轻量断言 `Assert-StdEqual` 等，不引 Pester）。
+
+## 14. 安全性 / 健壮性
+
+- 脚本不执行网络请求；不读 `.env`；不打印凭据。
+- 路径处理防目录穿越与 reparse point 越界。
+- CI `permissions: contents: read`，无 secrets。
+- `approvals.json` 校验拒绝 `approver` 为 Agent 名称（防止自批）。
+
+## 15. 依赖关系
+
+无第三方依赖。仅 PowerShell 内置 cmdlet、.NET（`System.Security.Cryptography`、`System.Text`）、Git（可选，读 commit）、Python（示例测试，仅 CI 与本机已存在）。
+
+## 16. 风险
+
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| 模板破坏性变更导致旧项目红 | 用户升级即报错 | `-AllowLegacy` + 迁移文档 + 只报告不修改 |
+| 人工手写 JSON 易错 | 审批被误判 | 错误信息带字段/行号 + example 文件 + 校验脚本 |
+| CI runner 差异 | 假红灯 | 双版本矩阵 + 固定 Python 版本 |
+| 哈希范围标记被误删 | 回退整文件 + 警告 | 警告升级为 ERROR（配置项） |
+| 状态机文档与校验器不一致 | 规则失效 | 单一来源（`specs/task-template.md` §3 状态表），校验器读同一份规范定义的硬编码集合 + 文档一致性检查 |
+
+## 17. 设计变更记录
+
+| 日期 | 变更 | 原因 |
+| --- | --- | --- |
+| 2026-12-12 | 初稿 | 依 `requirements.md` 草案 |
+
+## 18. 审批（A2）
+
+审批记录在 `approvals.json`（当前未批准）。本文件不手工维护签字表。
