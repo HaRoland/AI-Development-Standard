@@ -1,0 +1,67 @@
+# ---- OS / 编辑器 ----
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+
+# ---- IDE ----
+.vscode/*
+!.vscode/settings.json
+.idea/
+
+# ---- 构建产物 ----
+build/
+out/
+bin/
+obj/
+dist/
+*.o
+*.obj
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+*.pdb
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+htmlcov/
+.coverage
+
+# ---- CMake / Qt ----
+CMakeCache.txt
+CMakeFiles/
+cmake-build-*/ 
+*.user
+*.autosave
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+
+# ---- 日志与临时文件 ----
+*.log
+*.tmp
+tmp/
+temp/
+scratch/
+
+# ---- 校验/初始化临时产物 ----
+scripts/**/.validate-tmp/
+.validate-tmp/
+init-report.md
+
+# ---- 本地敏感信息（永不提交） ----
+.env
+.env.*
+secrets.*
+*.pem
+*.key
