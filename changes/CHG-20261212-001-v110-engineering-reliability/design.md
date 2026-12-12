@@ -38,9 +38,11 @@
       "target": ["changes/<ID>/requirements.md", "changes/<ID>/specs/<cap>/spec.md"],
       "content_version": "req-2026-12-13-r1",
       "content_sha256": "…64 hex…",
+      "hash_mode": "scope",
       "depends_on": [],
       "simulated": false,
-      "notes": ""
+      "notes": "",
+      "commit_sha": null
     }
   ],
   "history": []
@@ -52,14 +54,18 @@
 | 字段 | 必填 | 规则 |
 | --- | --- | --- |
 | `stage` | 是 | 枚举 `A0/A1/A2/A3/A4/A5`，**只增不改** |
-| `approver` | 是 | 人工姓名；**禁止**写 `Piagent`/`Agent`（脚本校验拒绝） |
-| `approved_at` | 是 | ISO 8601 带时区；非合法日期 → 结构错误 |
+| `approver` | 是 | 人工姓名；**禁止**写 `Piagent`/`Agent`/`Codex` 等（脚本校验拒绝） |
+| `approved_at` | 是 | ISO 8601 带时区（S-003 已决）；无时区 → 结构错误 |
 | `target` | 是 | 被批准对象路径（相对仓库根），必须存在 |
 | `content_version` | 是 | 人工可读版本标识（如 `req-2026-12-13-r1`） |
 | `content_sha256` | 是 | 哈希范围规范化后 SHA-256；64 位小写 hex |
+| `hash_mode` | 是 | `"scope"`（批准时文件含 approval-scope 标记）或 `"file"`（批准时即整文件模式）。**批准后不得改写**；改写视为篡改 → `INVALID` |
 | `depends_on` | 是 | 依赖阶段数组（见 §2.3） |
-| `simulated` | 是 | `true` = 示例/演练，脚本输出警示，不得作为真实证明 |
-| `notes` | 否 | 模拟审批必填原因（`simulated=true` 时必填） |
+| `simulated` | 是 | `true` = 示例/演练；**不得满足任何真实门禁**（S-004 已决），脚本输出警示，`-FailOnSimulated` 可令其失败 |
+| `notes` | 否 | `simulated=true` 时必填 |
+| `commit_sha` | A5 必填，其余阶段 `null` | A5 **必须绑定最终代码 Commit SHA**（40 位小写 hex）；非 A5 阶段出现非空值 → 结构错误 |
+
+**A5 交付绑定（r3 新增，任务书 §三.2）**：A5 记录除 `commit_sha` 外，`target` **必须**包含发布清单 `quality/reports/release-manifest-<version>.json`，清单内含：版本号、Commit SHA、交付物路径与每个交付文件的 SHA-256。`content_sha256` 对清单计算。`check-approval.ps1` 对 A5 额外执行三项核对：①清单 Commit == 记录 `commit_sha`；②按清单重算交付文件哈希并比对；③git 可用时 `commit_sha` == `git rev-parse HEAD`。任一不符 → A5 `INVALID`。
 
 **Schema 版本策略（Q-001 决定）**：
 
@@ -78,7 +84,9 @@
 <!-- approval-scope:end stage=A1 -->
 ```
 
-- 无标记时回退：对 `target` 中每个文件整文件哈希（规范化后），并在输出中给 `legacy` 警告。
+- 无标记时的处理**取决于记录的 `hash_mode`**（r3 修订，Q-002 修正）：
+  - 记录为 `hash_mode="file"`（v1.0 兼容或明确选择整文件）→ 对 `target` 整文件哈希比对，输出 `legacy` 提示；
+  - 记录为 `hash_mode="scope"` 而当前文件**无任何标记或标记被破坏** → **`INVALID`，绝不降级为 legacy**（任务书 §三.1：删除/破坏标记即篡改）。
 - **多区域**：同一阶段允许多对标记（如 `tasks.md` 的 §2 与 §4）；哈希对象为按出现顺序拼接的区域内容（每区域规范化后，以单个 `\n` 连接）。
 
 **标记缺陷判定表（Q-002 决定：重复/格式错误 → `INVALID`，不回退）**：
@@ -91,11 +99,14 @@
 | 标记嵌套（同 stage 或跨 stage） | `INVALID` |
 | 标记内容为空（begin 紧挨 end） | `INVALID` |
 | 标记属性格式非法（缺 `stage=` 或 stage 不在 A0–A5） | `INVALID` |
-| 文件无任何标记 | **回退整文件哈希 + `legacy` 警告**（兼容 v1.0，附迁移提示） |
+| 记录 `hash_mode="scope"` 而文件无标记（**标记被删除**） | **`INVALID`（不回退 legacy）** |
+| 记录 `hash_mode="scope"` 而标记内容被清空/截断 | **`INVALID`** |
+| 记录 `hash_mode="file"` 且文件无标记 | 整文件哈希比对 + `legacy` 提示（仅此情形） |
+| 无审批记录 | `MISSING`（非 INVALID） |
 
-> 设计意图：`INVALID` = 记录/范围本身不可信，必须修复；`legacy` = 合法但范围粗粒度，只警告。二者不混用。
-- 规范化（**不进哈希的内容**）：行尾空白、末尾空行差异、UTF-8 BOM；**进哈希的内容**：其余字节。
-- 规则：`A1` 覆盖需求；`A2` 覆盖设计（含数据模型/ADR）；`A3` **只**覆盖 `tasks.md` 中"任务定义"区（§2 总表 + §4 定义区），不覆盖 §3 状态、§5 日志、§6 决策、§7 阻塞；`A4` 覆盖 `verification.md` 结论区 + 追踪矩阵；`A5` 覆盖版本清单与发布记录。
+> 设计意图：`INVALID` = 记录/范围不可信，必须修复；`legacy` **只**适用于批准时即整文件模式的记录。**删除或破坏已批准范围的标记一律视为篡改，不得降级。**
+- **规范化（r3 修订，任务书 §三.1）：仅规范化 UTF-8 BOM 与换行符**（CRLF/CR → LF）；**不删除行尾空白、不裁剪末尾换行、不改动其他任何字符**——所有有意义的原始字节进哈希。
+- 规则：`A1` 覆盖需求；`A2` 覆盖设计（含数据模型/ADR）；`A3` **只**覆盖 `tasks.md` 中"任务定义"区（§2 总表 + §4 定义区），不覆盖 §3 状态、§5 日志、§6 决策、§7 阻塞；`A4` 覆盖 `verification.md` 结论区 + 追踪矩阵；`A5` 覆盖发布清单（含 Commit SHA 与交付文件哈希，见 §2.1）。
 
 ### 2.3 阶段依赖图
 
@@ -114,8 +125,11 @@ A0 ──► A1 ──► A2 ──► A3 ──► G1 ──► 实现/G2 ─�
 ```text
 check-approval.ps1 -ChangeDir <path> [-Json] [-FailOnSimulated]
   1) 读 approvals.json（不存在 → MISSING，退出码 2）
-  2) 结构校验：schema、枚举、日期、hex、approver 禁用词、simulated 时 notes 必填
-  3) 计算 target 的哈希范围，与记录比对
+  2) 结构校验：schema、枚举、日期（含时区）、hash_mode、hex、approver 禁用词、
+     simulated 时 notes 必填、A5 的 commit_sha（40 位 hex，其余阶段必须为 null）
+  3) 按 hash_mode 计算哈希范围（scope→标记区域；file→整文件）并与记录比对；
+     scope 模式但无/坏标记 → INVALID（不降级 legacy）；
+     A5 另做交付绑定三项核对（§2.1）
   4) 传播失效，输出表格 + 退出码
   5) 附带输出"信任边界"单行提示（哈希≠身份）
 退出码：0 全部有效 ｜ 1 存在 MISSING/STALE/INVALID ｜ 2 文件缺失/不可解析
@@ -128,28 +142,30 @@ check-approval.ps1 -ChangeDir <path> [-Json] [-FailOnSimulated]
      Agent 不得写入或修改审批记录。无外部强制机制（分支保护/签名/服务端校验）。
 ```
 
-### 2.5 哈希规范化规范（跨 Windows PowerShell 5.1 与 7+，Q-005 决定）
+### 2.5 哈希规范化规范（跨 Windows PowerShell 5.1 与 7+；Q-005 决定 + r3 修订）
 
-**目标**：同一逻辑内容在 PS 5.1、PS 7+、不同换行符配置（`core.autocrlf`）、不同编辑器（行尾空白差异）下产生**逐字节一致**的 SHA-256。
+**目标**：同一内容在 PS 5.1、PS 7+、不同 `core.autocrlf` 配置下产生**逐字节一致**的 SHA-256。
 
-#### 规范化步骤（N1–N5，顺序固定）
+**红线（r3 修订，任务书 §三.1）**：规范化**仅限 UTF-8 BOM 与换行符**；不得全局删除行尾空白、不得裁剪末尾换行、不得改动其他任何字符。所有有意义的原始字符必须进哈希。
+
+#### 规范化步骤（N1–N3，顺序固定）
 
 | 步骤 | 动作 | 说明 |
 | --- | --- | --- |
-| N1 | 原始字节读入（`File.ReadAllBytes`），按 UTF-8 严格解码（容忍 BOM 并剥除） | 解码失败 → `INVALID`，不静默替换字符 |
-| N2 | 行尾统一：`\r\n` → `\n`，孤立 `\r` → `\n` | 消除 CRLF/LF 差异 |
-| N3 | 每行去除行尾空白（空格、Tab） | 消除编辑器自动追加空白 |
-| N4 | 删除文本末尾所有 `\n`；若剩余文本非空则追加一个 `\n`；若剩余为空则保持空串 | 消除末尾换行次数差异 |
-| N5 | 取 UTF-8（无 BOM）字节，`SHA256.Create().ComputeHash()`，输出小写 hex | 哈希计算 |
+| N1 | 原始字节读入（`File.ReadAllBytes`），按 UTF-8 严格解码（容忍 BOM 并剥除） | 解码失败 → `INVALID`，不静默替换字符；**除 BOM 外不改字符** |
+| N2 | 换行符统一：`\r\n` → `\n`，孤立 `\r` → `\n` | **仅此一项文本规范化**；行尾空白、末尾换行、缩进、不可见字符一律原样保留 |
+| N3 | 取 UTF-8（无 BOM）字节，`SHA256.Create().ComputeHash()`，输出小写 hex | 哈希计算 |
+
+> 代价声明：因不裁剪行尾空白，行尾空白的增删**会**使哈希变化（审批失效）——这是预期行为：内容变了就是变了。跨行尾空白差异的一致性不再由规范化保证，而由规范本身要求（仓库内容一致性由 `validate-standard.ps1` 另行检查）。
 
 #### 跨版本实现硬规则
 
 1. **禁止**用 `Get-Content` 读哈希输入（PS 5.1 默认 ANSI、PS 7 默认 UTF8，编码不一致）；统一走字节流。
-2. **禁止**用 `Get-FileHash`（对原始字节、不做规范化）；统一用 .NET `System.Security.Cryptography.SHA256`。
+2. **禁止**用 `Get-FileHash`（对原始字节、不做 BOM/换行规范化）；统一用 .NET `System.Security.Cryptography.SHA256`。
 3. 日期/数字格式化统一 `CultureInfo.InvariantCulture`；hex 固定小写。
-4. `approvals.json` **本身不参与哈希**（只读字段），因此两版本 JSON 序列化转义差异不影响审批判定。
-5. 双版本一致性由测试断言：同一固定输入在 PS 5.1 与 PS 7+ 计算，结果必须相等（`VER-STD-004`）。
-6. 范围提取（§2.2）在 N1–N3 之后进行，保证标记边界在不同换行配置下稳定。
+4. `approvals.json` **本身不参与哈希**（只读字段），两版本 JSON 序列化转义差异不影响审批判定。
+5. 双版本一致性由测试断言：同一固定输入（含行尾空白、BOM、CRLF 混用样本）在 PS 5.1 与 PS 7+ 计算，结果必须相等（`VER-STD-004`）。
+6. 范围提取（§2.2）在 N1–N2 之后进行，保证标记边界在不同换行配置下稳定。
 
 ## 3. 生命周期统一（修订二）
 
@@ -195,7 +211,7 @@ check-approval.ps1 -ChangeDir <path> [-Json] [-FailOnSimulated]
 | A2 设计 | `design.md` 设计区 + `data-model.md` + ADR | `[A1]` | 项目负责人 + ChatGPT | — |
 | A3 任务 | `tasks.md` 定义区（含关键任务表） | `[A1, A2]` | 项目负责人 | — |
 | A4 变更验收 | `verification.md` 结论区 + 追踪矩阵 | `[A1, A2, A3]` | 项目负责人 | G2/G3/G4 全绿 |
-| A5 版本发布 | 版本清单 + 发布记录 + CHANGELOG 区 | `[G5]`（引用非审批阶段） | 项目负责人 | G5 通过且所含变更均已 A4+归档 |
+| A5 版本发布 | 发布清单 `release-manifest-<version>.json`（版本 + Commit SHA + 交付文件哈希） | `[G5]`（引用非审批阶段）+ `commit_sha` 必填 | 项目负责人 | G5 通过且所含变更均已 A4+归档；三项绑定核对通过 |
 
 #### 失效传播规则（`check-approval.ps1` 实现）
 
@@ -391,6 +407,13 @@ validate-change.ps1 -ChangeDir <dir> -VerifyTask T013 -TestCommand "<该任务�
 2. **真实执行**：必须实际运行命令（禁止只写记录）；捕获退出码、耗时、stdout/stderr 末 20 行、完整输出的 SHA-256、主机名、时间（ISO 8601 含时区）。
 3. **证据留存**：写入 `tasks.md` §5 日志的 `VERIFY EVIDENCE` 块；§3 状态行记 `verified_by=gate:verify-task`、`verified_at`、证据引用。
 4. **失败不降级**：退出码非 0 → 保持 `Done`，报告失败证据（退出码 3），**禁止**通过改断言/跳过用例使其通过。
+5. **安全执行方式（r3 新增，任务书 §三.3）**：
+   - 用 `System.Diagnostics.Process`（或 `Start-Process`）**直接启动进程**，参数以参数数组传递；
+   - **禁止** `Invoke-Expression`/`iex`、`cmd /c` 字符串拼接、`& $cmdString` 等任何 shell 二次解析/表达式求值路径；
+   - 禁止在命令后追加重定向、`&&`、`|` 等组合（白名单精确匹配已阻断，双重保险）。
+6. **白名单精确匹配**：`-TestCommand` 与任务定义区"测试方法"经 N1–N2 规范化后**字符串完全相等**才执行；任何拼接、追加、替换 → 拒绝（退出码 2）。**从机制上禁止用未约束的动态命令绕过 A3。**
+7. **超时**：`-TimeoutSec` 默认 600，范围 (0, 3600]；超时强杀整个进程树 → 判失败（退出码 3，证据标记 `timeout`）。
+8. **输出处理**：stdout/stderr 分别捕获，单流上限 1 MB（超出截断并标 `truncated`）；证据只保存末 20 行 + 全量输出的 SHA-256；工作目录固定为项目根（解析后必须仍在根内，否则拒绝）；不修改继承的环境变量，不读取 `.env`。
 
 **关键任务（人工验收）**：
 
@@ -595,6 +618,7 @@ ci-validate.ps1      -PowerShellHost <powershell|pwsh>
 | --- | --- | --- |
 | 2026-12-12 | 初稿 | 依 `requirements.md` 草案 |
 | 2026-12-13 | r2：§2.1 Schema 版本策略；§2.2 标记缺陷判定表；新增 §2.5 跨 PS 哈希规范化（N1–N5）；新增 §3.3 审批依赖/失效传播/门禁职责边界；新增 §4.5 三档能力边界；新增 §6.3 Verified 授予与关键任务、原 6.3 顺延为 6.4；§8.1 证据规格；新增 §9.0 方案比较 | 第二轮审查（Q-001..Q-005 决定 + 审查意见 §二.1/2/6/7） |
+| 2026-12-13 | r3：§2.1 增 `hash_mode`/`commit_sha` 字段与 A5 三项绑定核对；§2.2 删除/破坏标记一律 INVALID（按 hash_mode 区分 legacy）；§2.5 规范化收窄为仅 BOM+换行符（N1–N3，不删行尾空白/末尾换行）；§3.3 A5 行改绑发布清单；§6.3 增安全执行五条（直接启动/白名单精确匹配/超时/输出上限/工作目录） | 第三轮审查决定（§三.1/2/3/4） |
 
 ## 18. 审批（A2）
 

@@ -3,6 +3,7 @@
 > 变更：`CHG-20261212-001-v110-engineering-reliability`
 > 状态：**计划阶段（r2，2026-12-13）**。本文件只记录已执行的命令与结果；未执行项一律写 `未执行`。
 > r2 更新：追踪矩阵扩展至全部 FR(37)/NFR(6)/EDGE(15)，任务编号对齐 31 任务拆分，新增 `VER-STD-067`。
+> r3 更新（2026-12-13）：新增 `VER-STD-068`（标记删除→INVALID）、`VER-STD-069`（A5 三项绑定）、`VER-STD-070`（-VerifyTask 执行约束）；EDGE 15→17；全部仍为 `未执行`。
 
 ---
 
@@ -74,6 +75,9 @@
 | `VER-STD-065` | NFR-STD-004 | 性能 | 全量校验计时 ≤180 s | 达标或说明 | 未执行 | 未执行 |
 | `VER-STD-066` | NFR-STD-002 | 行为 | PS 5.1 与 7+ 双版本跑全部脚本测试 | 全过 | 未执行 | 未执行 |
 | `VER-STD-067` | FR-STD-064 | 单元 | workflow 静态断言：仅 `contents: read`、无 secrets、无 artifact 上传、无推送 | 全部满足 | 未执行 | 未执行 |
+| `VER-STD-068` | FR-STD-002, EDGE-STD-016 | 负向 | 记录 `hash_mode=scope`，删除/清空标记 → 判 `INVALID`；`hash_mode=file` 仍走整文件比对 | INVALID 不回退 | 未执行 | 未执行 |
+| `VER-STD-069` | FR-STD-011, AC-STD-012 | 行为 | A5 记录 + release-manifest：记录 Commit / 清单 Commit / 重算交付哈希 / git HEAD 四者一致；篡改任一 → INVALID | 一致才通过 | 未执行 | 未执行 |
+| `VER-STD-070` | FR-STD-042, AC-STD-045, EDGE-STD-017 | 负向 | 非白名单命令拒绝(2)；超时杀进程(3, timeout)；输出超限截断(truncated)；证据仍含全量哈希 | 三路径正确 | 未执行 | 未执行 |
 
 ## 3. 命令与原始输出（执行时粘贴）
 
@@ -88,19 +92,19 @@
 | V1.0.0 已有能力回归 | 未执行（计划：`validate-standard.ps1` 全绿即为回归） |
 | 示例工程回归 | 未执行（计划：25+ 用例 + 新增边界用例） |
 
-## 5. 追踪矩阵（r2：FR 37 / NFR 6 / EDGE 15 全覆盖；无孤儿）
+## 5. 追踪矩阵（r3：FR 37 / NFR 6 / EDGE 17 / VER 57 全覆盖；无孤儿）
 
 ### 5.1 FR → 设计 → 任务 → 验证
 
 | 需求 | 设计章节 | 任务 | 验证用例 | 状态 |
 | --- | --- | --- | --- | --- |
 | FR-STD-001 | §2.1 | T001 | VER-STD-001 | Pending |
-| FR-STD-002 | §2.2,§2.3,§2.5 | T002,T015 | VER-STD-002,004,066 | Pending |
+| FR-STD-002 | §2.2,§2.3,§2.5 | T002,T015 | VER-STD-002,004,066,068 | Pending |
 | FR-STD-003 | §2.2 | T002,T014 | VER-STD-003 | Pending |
 | FR-STD-004 | §2.4 | T003 | VER-STD-005,006,007 | Pending |
 | FR-STD-005 | §2.4 | T003,T004 | VER-STD-008 | Pending |
 | FR-STD-010 | §3.1,§3.2 | T005,T006,T007,T008,T009,T010 | VER-STD-009 | Pending |
-| FR-STD-011 | §3.1,§3.3 | T005,T006,T007 | VER-STD-010 | Pending |
+| FR-STD-011 | §3.1,§3.3 | T005,T006,T007,T028 | VER-STD-010,069 | Pending |
 | FR-STD-012 | §3.2,§3.3 | T006,T007,T008,T010 | VER-STD-010 | Pending |
 | FR-STD-020 | §4.1 | T011 | VER-STD-020 | Pending |
 | FR-STD-021 | §4.1,§4.5 | T011,T012,T027 | VER-STD-021,024,025 | Pending |
@@ -112,7 +116,7 @@
 | FR-STD-032 | §5.3 | T013 | VER-STD-013 | Pending |
 | FR-STD-040 | §6.1 | T014,T017 | VER-STD-014,045 | Pending |
 | FR-STD-041 | §6.2 | T014 | VER-STD-015 | Pending |
-| FR-STD-042 | §6.3 | T018 | VER-STD-016,017,018 | Pending |
+| FR-STD-042 | §6.3 | T018 | VER-STD-016,017,018,070 | Pending |
 | FR-STD-043 | §6.1,§6.3 | T017,T018 | VER-STD-019 | Pending |
 | FR-STD-044 | §6.4 | T018 | VER-STD-019 | Pending |
 | FR-STD-050 | §7.1 | T024 | VER-STD-060 | Pending |
@@ -162,11 +166,13 @@
 | EDGE-STD-013（移动+离线） | §4.4,§7.4 | T026,T027 | VER-STD-023,062 | Pending |
 | EDGE-STD-014（CSV 覆盖已存在文件） | §7.2 | T025 | VER-STD-061 | Pending |
 | EDGE-STD-015（nx=3 最小网格） | §7.2 | T025 | VER-STD-061 | Pending |
+| EDGE-STD-016（scope 记录但标记被删） | §2.2 | T002,T003 | VER-STD-068 | Pending |
+| EDGE-STD-017（-VerifyTask 非白名单/超时/超限） | §6.3 | T018 | VER-STD-070 | Pending |
 
 ### 5.4 反向检查（无孤儿）
 
 - 孤儿任务：0（31 任务全部挂 FR/NFR；T029→FR-080、T030→NFR-004、T031→FR-081/090）。
-- 孤儿验证：0（VER-STD-001..067 全部映射到需求或 NFR/EDGE）。
+- 孤儿验证：0（VER-STD-001..070 全部映射到需求或 NFR/EDGE；r3 新增 068/069/070）。
 - 无断链：每个 `Pending` 行的四列均非空。
 
 ## 6. 未覆盖项与已知限制（计划期预登记）
